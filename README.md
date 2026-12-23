@@ -10,7 +10,7 @@
 </p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, and foundational standardization documents for 6G ISAC environments.
 
 ## Table of Contents
 
@@ -63,6 +63,15 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [9.3 Late Reports and Shared Errors](#93-late-reports-and-shared-errors)
   - [9.4 Placing the Nodes](#94-placing-the-nodes)
   - [9.5 Design Checklist](#95-design-checklist)
+- [10. Sensing and Communication Together](#10-sensing-and-communication-together)
+  - [10.1 Protecting Control Channels](#101-protecting-control-channels)
+  - [10.2 Sharing the Data Channel](#102-sharing-the-data-channel)
+  - [10.3 Channel Quality and Interference](#103-channel-quality-and-interference)
+  - [10.4 Capacity Cost](#104-capacity-cost)
+  - [10.5 Saving Energy](#105-saving-energy)
+  - [10.6 Handling Unidentified Targets](#106-handling-unidentified-targets)
+  - [10.7 How Sensor Fusion Helps, and What It Costs](#107-how-sensor-fusion-helps-and-what-it-costs)
+  - [10.8 KPIs and Checklist](#108-kpis-and-checklist)
 
 ---
 
@@ -620,7 +629,7 @@ Numeric targets follow TR 38.765 (see [Section 6.5](#65-performance-targets-for-
 | Latency | Mean **and** 99th percentile, on stated hardware | Real-time feasibility |
 | Memory | Model or covariance size, plus data buffer | Often the limit before compute |
 | Fronthaul load | Bits per node per update | Decides raw, compressed, or parameter-level fusion |
-| Sensing overhead | Sensing resources / total radio resources | Cost to communication capacity |
+| Sensing overhead | Sensing resources / total radio resources (see [Section 10.4](#104-capacity-cost)) | Cost to communication capacity |
 | Communication impact | Throughput, BLER, or EVM with and without sensing | Confirms sensing does not harm users |
 | Efficiency score | Accuracy gain per added GFLOP or fronthaul bit | Fair comparison of AI and classical methods |
 
@@ -660,18 +669,21 @@ Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol
 
 **How to add the TDD pattern (step 2)**
 
-1. Number the OFDM symbols. DDDSU repeats every 5 slots = **70 symbols**.
-2. Keep a sensing symbol only if it falls in the **first 52** symbols of each repeat (3 downlink slots + 6 downlink symbols in the special slot; this split is an assumption, so change it to match your network).
-3. Set the removed symbols to **zero**, then run the same Doppler FFT. Do not close the gaps by joining the remaining symbols, because that gives wrong speeds.
+1. Number the OFDM symbols from 0. DDDSU repeats every 5 slots = **70 symbols**.
+2. Place the first sensing symbol at **symbol 3**, then one every 7 symbols (3, 10, 17, ...). Starting at symbol 0 would overwrite the control channel, which normally uses the first 1-3 symbols of a slot (see [Section 10.1](#101-protecting-control-channels)).
+3. Keep a sensing symbol only if it falls in the **first 52** symbols of each repeat (3 downlink slots + 6 downlink symbols in the special slot; this split is an assumption, so change it to match your network).
+4. Set the removed symbols to **zero**, then run the same Doppler FFT. Do not close the gaps by joining the remaining symbols, because that gives wrong speeds.
 
-With the parameters above, 206 of the 256 sensing symbols remain. The results to expect, without a window or noise, are:
+With the parameters above, 181 of the 256 sensing symbols remain. The results to expect, without a window or noise, are:
 
 | Result | 3.5 GHz | 7 GHz | 15 GHz | 28 GHz |
 | :--- | :--- | :--- | :--- | :--- |
 | Pattern repeats every | 2.5 ms | 2.5 ms | 1.25 ms | 0.625 ms |
 | Ghost spacing | 17.1 m/s | 8.6 m/s | 8.0 m/s | 8.6 m/s |
-| Strongest ghost vs. real target | About -12 dB | About -12 dB | About -12 dB | About -12 dB |
-| Loss of signal gain | About 1 dB | About 1 dB | About 1 dB | About 1 dB |
+| Strongest ghost vs. real target | -8.5 dB | -8.5 dB | -8.5 dB | -8.5 dB |
+| Loss of signal gain | 1.5 dB | 1.5 dB | 1.5 dB | 1.5 dB |
+
+**The starting symbol matters:** starting at symbol 0 would keep 206 symbols and give a strongest ghost of about -12 dB, but it is not realistic because it overwrites control symbols.
 
 If your simulation does not show these ghosts, check the symbol numbering first. **Keep the TDD pattern on for all later steps.** It matters most in step 3, because strong still objects create ghosts that look like moving targets. In step 5, also try *different* patterns per node and check whether fusion rejects the ghosts. For more tests, see [Section 8.10](#810-waveform-and-tddfdd-pattern-tests).
 
@@ -1635,3 +1647,217 @@ Communication networks are placed for *coverage*, usually with one strong node p
 - [ ] Performance is checked with one node missing
 
 **Using this in your simulation:** in [Section 7.6](#76-suggested-simulation-plan), add node placement (9.4) and matching (9.2) at step 5, alignment errors and late reports (9.1 and 9.3) at step 6, and track rules (9.2) at step 7.
+
+---
+
+## 10. Sensing and Communication Together
+
+A base station has one job already: serving users. Sensing shares the same **time, frequency, power, antennas, and energy**. This section explains what sensing costs, how to protect users, and how sensor fusion can lower the cost.
+
+| Question | Section |
+| :--- | :--- |
+| Does sensing disturb the control channel? | [10.1](#101-protecting-control-channels) |
+| How do sensing and user data share the data channel? | [10.2](#102-sharing-the-data-channel) |
+| Does sensing change the measured channel quality? | [10.3](#103-channel-quality-and-interference) |
+| How much capacity does sensing cost? | [10.4](#104-capacity-cost) |
+| How can energy be saved? | [10.5](#105-saving-energy) |
+| What should happen with an unidentified target? | [10.6](#106-handling-unidentified-targets) |
+
+<sub>Example numbers are calculated for this guide with simple models and the parameters of Section 7.6. Advice without a link is engineering guidance, not a 3GPP requirement.</sub>
+
+### 10.1 Protecting Control Channels
+
+Control signals keep users connected. If sensing overwrites them, users can lose data or drop out completely, so **control signals come first**.
+
+| Signal | What It Does | If Sensing Overwrites It | Rule |
+| :--- | :--- | :--- | :--- |
+| **SSB** (synchronization block) | Lets devices find the cell | Devices cannot connect or measure the cell | Never overwrite |
+| **PDCCH** (downlink control) | Tells devices when and where their data is | The device misses its data completely | Never overwrite; usually the first 1-3 symbols of a slot |
+| **DMRS** (reference signal inside data) | Lets devices decode data | The whole data block may fail | Never overwrite; may be *reused* for sensing |
+| **CSI-RS** (measurement signal) | Lets devices measure quality | Wrong quality reports | Avoid, or reuse for sensing |
+| **PUCCH / PRACH** (uplink control and access) | Confirms data and starts connections | Lost confirmations, failed access | Protect from sensing interference of *neighbor* cells |
+
+**Where can sensing go?** With 30 kHz spacing and one sensing symbol every 7 symbols, start at **symbol 3** of the slot. Sensing then uses symbols 3 and 10, and stays clear of a control region of up to 3 symbols. Two more checks are needed:
+
+- **SSB:** with 30 kHz spacing, SSBs can occupy symbols 2-5 and 8-11 in some slots. Leave out those 20 resource blocks, or skip sensing in those slots.
+- **DMRS:** compare the sensing symbols with your DMRS configuration and move one of them if they overlap.
+
+**Can control signals be used for sensing?** Yes, their echoes cost nothing extra. But they are narrow or irregular, so range resolution is poor and results depend on traffic. Use them as a bonus, not as the main sensing signal.
+
+### 10.2 Sharing the Data Channel
+
+| Method | How It Works | Advantage | Disadvantage |
+| :--- | :--- | :--- | :--- |
+| **Separate time** | Some symbols are only for sensing | Simple, clean sensing | Direct loss of capacity |
+| **Separate frequency** | Some resource blocks are only for sensing | Data continues | Less bandwidth = poorer range resolution |
+| **Separate beams** | One beam for users, one for sensing | Same time and frequency | Power is split; beams disturb each other |
+| **Overlap in power** | Sensing signal placed on top of data | No separate resources | Interference must be removed |
+| **Use the data itself** | The base station knows what it sent, so it uses the data echo | Almost no extra cost | Only works where and when users have traffic |
+
+The draft 6G study [TR 38.760-1](https://www.3gpp.org/dynareport/38760-1.htm) lists time, frequency, code, space, and power sharing as options to study. Papers show the choices: [2511.22703](https://arxiv.org/abs/2511.22703) reviews sensing with data, [2409.20420](https://arxiv.org/abs/2409.20420) overlaps data and a sensing signal (simulated), and [2505.12555](https://arxiv.org/abs/2505.12555) uses the uplink data channel for bistatic sensing (simulated).
+
+**Suggested start:** use the data echo where traffic exists, and add dedicated sensing symbols only where it does not.
+
+**Tell the device about the gap.** If sensing replaces data symbols without the device knowing (*puncturing*), the device tries to decode the sensing signal as data, and errors rise. If the device knows (*rate matching*), it skips those symbols, and only a little capacity is lost.
+
+**Keep the sensing signal steady.** Doppler processing needs a stable phase during the whole look (64 ms at 7 GHz in Section 7.6). TR 38.760-1 lists events that may break it, including uplink/downlink switching, beam switching, power changes, and frequency allocation changes. Normal data scheduling causes several of these, so include them in your simulation.
+
+### 10.3 Channel Quality and Interference
+
+Devices report channel quality (CQI), and the base station uses it to choose the data rate. Sensing can make these reports wrong:
+
+| Situation | What Happens | Result |
+| :--- | :--- | :--- |
+| Quality measured *without* sensing, data sent *with* sensing | Report is too good | Data rate too high, more errors and retransmissions |
+| Quality measured *with* sensing, data sent *without* | Report is too poor | Data rate too low, wasted capacity |
+| Sensing beam sweeps past a user | Interference appears briefly | Quality jumps up and down |
+| Neighbor cell senses while this cell receives uplink | Strong interference | Weak users suffer first |
+
+**How much does interference matter?** For a user with 20 dB signal quality:
+
+| Sensing Interference Compared With Noise | Quality Loss | Capacity Loss |
+| :--- | :--- | :--- |
+| 10 dB below noise | 0.4 dB | 2% |
+| 6 dB below noise | 1.0 dB | 5% |
+| Equal to noise | 3.0 dB | 15% |
+| 6 dB above noise | 7.0 dB | 34% |
+
+**Practical target:** keep sensing interference at least **6 dB below noise** at the users.
+
+**What to do**
+
+1. Measure quality separately for symbols with and without sensing.
+2. Point low-signal directions (nulls) of the sensing beam towards active users.
+3. Coordinate sensing times between neighbor cells.
+4. Avoid symbols used by low-delay or emergency traffic.
+
+**Sensing can also improve quality.** Knowing where a user or blocker is allows faster beam selection (see [Section 7.4](#74-sensing-assisted-beam-management)). Count this benefit too.
+
+### 10.4 Capacity Cost
+
+3GPP counts sensing resources in three types (TR 38.765, clause 6.2):
+
+- **Type 1:** used for sensing
+- **Type 2:** the part of Type 1 that *also* carries communication
+- **Type 3:** not used for sensing, but blocked for communication because of it
+
+```
+Total sensing share = (Type 1 + Type 3) / all resources
+Real cost to users  = (Type 1 - Type 2 + Type 3) / all resources
+```
+
+Report **both**. Sensing that reuses data can have a large share but almost no cost.
+
+**Example** with the Section 7.6 settings (7 dedicated sensing symbols in each 70-symbol DDDSU pattern, full bandwidth):
+
+| Sensing Activity | Share of All Resources |
+| :--- | :--- |
+| Continuous | 10% |
+| Scan 16 directions once every 10 s (64 ms each) | 1.0% |
+| Follow one target, one look per second | 0.6% |
+
+One full scan of 16 directions takes about **1 second**. To scan faster, use several receive beams at once, shorter looks, or fewer directions. Each choice reduces sensitivity or resolution, or needs more hardware.
+
+**Include the fusion traffic.** Reports to the Sensing Function also use network capacity: from a few Kb for objects to hundreds of Gb for raw profiles (see [Section 6.3](#63-where-fusion-happens)).
+
+**Adapt to traffic.** [2606.21677](https://arxiv.org/abs/2606.21677) found that adapting sensing to network load kept more throughput than a fixed reservation (simulated). When the network was very busy, extra passive sensors reduced lost tracks, which is a direct benefit of fusion.
+
+### 10.5 Saving Energy
+
+A base station saves energy by switching parts off when there is no traffic. Continuous sensing prevents that sleep. The main idea is therefore: **sense only when it adds information**.
+
+| Idea | How It Works | Risk |
+| :--- | :--- | :--- |
+| **Trigger by another sensor** | A camera or passive receiver watches; full sensing starts when something appears | The first sensor misses the target |
+| **Skip when confident** | Do not sense while the track is predictable | Sudden turns are noticed late |
+| **Share the work** | Only the best-placed nodes sense; others sleep | Fewer views, weaker protection against failures |
+| **Combine with data** | Sense when the transmitter is already on | Depends on traffic |
+| **Short and strong** | Send the energy in a short burst, then sleep | Shorter looks give poorer speed resolution |
+| **Use fewer antennas for searching** | Full array only for precise tracking | Shorter range while searching |
+| **Process less** | Send points instead of raw data; run AI only on detections | Some information is lost |
+
+[2607.13470](https://arxiv.org/abs/2607.13470) skips sensing when a Kalman filter is confident, and keeps a minimum level for safety. [2306.15303](https://arxiv.org/abs/2306.15303) shows that, for sensing alone, sending the energy in the shortest possible time saves the most. Both are simulations or theory.
+
+**Always calculate the net result:**
+
+```
+Net saving = energy saved by sensing less
+           - energy of cameras, LiDAR, and extra nodes
+           - energy for sending and fusing the data
+```
+
+A LiDAR or an AI server that runs all day can use more energy than the sensing it replaces.
+
+**Never save energy blindly.** Set a minimum scan rate for safety-critical areas. When a sensor sleeps, the system must report "not monitored", not "empty".
+
+### 10.6 Handling Unidentified Targets
+
+An unidentified target is **detected, but its type or owner is unknown**. Radio sensing can often tell *what* it is (drone or bird), but usually not *whose* it is or whether it has permission. Keep these questions separate:
+
+| Question | Who Can Answer |
+| :--- | :--- |
+| Is something there? | Radio sensing, radar |
+| What is it? | Micro-Doppler, camera, LiDAR (see [Section 8.11](#811-ai-target-identification-tests)) |
+| Who owns it, and is it allowed? | Drone identification broadcast, flight plans, network registration |
+| Is it dangerous? | The responsible authority, **not** the sensing system |
+
+**Recommended process: collect more evidence step by step**
+
+```mermaid
+flowchart TB
+    D["Detected"] --> T["Track it<br/>label: unknown"]
+    T --> Q{"Identified with<br/>high confidence?"}
+    Q -->|yes| L["Assign type,<br/>keep checking"]
+    Q -->|no| M["Longer look and<br/>better viewing angle"]
+    M --> S["Ask another node<br/>or camera"]
+    S --> R["Compare with flight plans<br/>and identification signals"]
+    R --> C{"Identified now?"}
+    C -->|yes| L
+    C -->|no| A["Report as unknown with<br/>confidence; person decides"]
+```
+
+**Rules**
+
+1. **Never force a label.** "Unknown" is a correct and useful answer.
+2. **Never delete an unknown target.** Track it like any other.
+3. **Set a time limit** for each step, so that a fast target does not pass while evidence is collected.
+4. **Give unknown targets priority** for sensing resources, based on position, direction, and speed.
+5. **Limit the number of targets with extra sensing.** Otherwise a group of birds, or an attacker with many false targets, can use up the capacity (see [Section 8.12](#812-sensor-fusion-security-tests)).
+6. **Keep the evidence** and use checked cases for later training.
+7. **Protect privacy.** People can also appear as unknown targets. Store only what is needed.
+
+### 10.7 How Sensor Fusion Helps, and What It Costs
+
+| Topic | Fusion Can Help By | But It Also Adds |
+| :--- | :--- | :--- |
+| **Control and data channels** | Needing fewer sensing symbols per node | Coordination between nodes |
+| **Channel quality** | Predicting blockage and choosing better beams | Dependence on correct sensor data |
+| **Capacity** | Sensing only where needed | Reporting traffic |
+| **Energy** | Letting most nodes sleep | Energy for cameras and computing |
+| **Unidentified targets** | Combining different types of evidence | Conflicts that must be resolved |
+
+**Fair comparison:** test the same scenario with (1) communication only, (2) continuous sensing, (3) adaptive sensing with one sensor, and (4) adaptive sensing with fusion.
+
+### 10.8 KPIs and Checklist
+
+| KPI | How to Measure |
+| :--- | :--- |
+| **Control channel error rate** | PDCCH errors with and without sensing |
+| **User throughput** | Average *and* the weakest 5% of users |
+| **Retransmission rate** | With and without sensing |
+| **Channel quality error** | Reported quality minus real quality during data |
+| **Sensing share and real cost** | Both 3GPP formulas in 10.4 |
+| **Energy per hour** | Whole system, including sensors and computing |
+| **Sleep time lost** | Reduction in base station sleep caused by sensing |
+| **Time to identify** | First detection to a confident label |
+| **Unidentified rate** | Targets still unknown when they leave the area |
+
+- [ ] Sensing never overwrites SSB, PDCCH, or DMRS
+- [ ] Devices know which symbols are skipped
+- [ ] Channel quality is measured with and without sensing
+- [ ] Total share and real cost are both reported
+- [ ] Weakest users are checked, not only the average
+- [ ] Net energy includes cameras, computing, and data transport
+- [ ] Minimum scan rate is defined, and "not monitored" differs from "empty"
+- [ ] A process with time limits exists for unidentified targets
+- [ ] Fusion is compared with communication only *and* with one sensor
