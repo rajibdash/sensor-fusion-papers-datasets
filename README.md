@@ -49,10 +49,11 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [8.5 Step-by-Step Chamber Test](#85-step-by-step-chamber-test)
   - [8.6 What to Measure](#86-what-to-measure)
   - [8.7 Bistatic Sensing Tests](#87-bistatic-sensing-tests)
-  - [8.8 Sensor Fusion OTA Tests](#88-sensor-fusion-ota-tests)
-  - [8.9 Outdoor and Field Tests](#89-outdoor-and-field-tests)
-  - [8.10 Common Mistakes](#810-common-mistakes)
-  - [8.11 Quick Checklist](#811-quick-checklist)
+  - [8.8 UE-Based Sensing Tests](#88-ue-based-sensing-tests)
+  - [8.9 Sensor Fusion OTA Tests](#89-sensor-fusion-ota-tests)
+  - [8.10 Outdoor and Field Tests](#810-outdoor-and-field-tests)
+  - [8.11 Common Mistakes](#811-common-mistakes)
+  - [8.12 Quick Checklist](#812-quick-checklist)
 
 ---
 
@@ -805,7 +806,7 @@ These clauses were written for *communication* signals. Repeat the EIRP, beam po
 
 ### 8.5 Step-by-Step Chamber Test
 
-These steps are for one base station that both transmits and receives. For two nodes, see [Section 8.7](#87-bistatic-sensing-tests).
+These steps are for one base station that both transmits and receives. For two nodes, see [Section 8.7](#87-bistatic-sensing-tests); for phones and other devices, see [Section 8.8](#88-ue-based-sensing-tests).
 
 1. **Define the test.** Choose the target type, distance, speed, angle, and pass limits.
 2. **Calibrate the chamber.** Measure path loss, probe positions, and the flatness of the wavefront.
@@ -881,7 +882,105 @@ flowchart LR
 
 [2601.15733](https://arxiv.org/abs/2601.15733) explains these problems, including using a fixed reference path for over-the-air synchronization. Its results are simulated, not measured. A target's bistatic RCS also differs from its monostatic RCS; [2407.13749](https://arxiv.org/abs/2407.13749) describes a facility built to measure it.
 
-### 8.8 Sensor Fusion OTA Tests
+### 8.8 UE-Based Sensing Tests
+
+Here the **UE** (phone, vehicle, robot, or fixed router) transmits the sensing signal, receives the echo, or both. UEs add viewpoints that base stations do not have, but they are harder to test: they are small, they move, and people hold them.
+
+**Status, checked December 2026:** in Release 20, the 5G sensing architecture ([TS 23.137](https://www.3gpp.org/dynareport/23137.htm)) uses only the gNB as Sensing Entity. UE sensing is being studied for 6G in the draft [TR 38.760-1](https://www.3gpp.org/dynareport/38760-1.htm). No UE sensing conformance test was found, so this is also a practical guide.
+
+#### Four UE Sensing Modes
+
+| Mode | Transmits | Receives | Device Under Test | Main Difficulty |
+| :--- | :--- | :--- | :--- | :--- |
+| **UE monostatic** | UE | Same UE | UE | Self-interference in a small device |
+| **Downlink bistatic** | Base station | UE | UE receiver | UE clock, position, and processing power |
+| **Uplink bistatic** | UE | Base station | Base station receiver + UE signal | Low UE power, unknown UE position |
+| **UE to UE** | UE 1 | UE 2 | Both UEs | Two moving devices with independent clocks |
+
+**Where to start:** uplink bistatic, with a **fixed UE at a known position**. The sensing processing stays in the base station, and a standard 5G modem has already been used this way (see the examples below).
+
+#### Why a UE Is Different From a Base Station
+
+| Topic | Draft 6G Study Assumption (TR 38.760-1) | What It Means for Testing |
+| :--- | :--- | :--- |
+| **Antenna isolation** | UE: 10, 15, 20, or 40 dB (40 dB not for FR1 handhelds). Base station near 7 GHz: 65 or 80 dB | Self-interference is the first thing to measure |
+| **UE position error** | σ = 0.5 m per axis | Shifts the target position |
+| **UE direction error** | σ = 2° per axis | About 1.7 m sideways at 50 m and 3.5 m at 100 m |
+| **UE speed error** | σ = 0.5 m/s per axis | Adds to the target speed error |
+| **Remaining timing error** | σ = 5 ns with a base station, 10 ns between UEs | 1.5 m and 3 m of total path |
+| **Remaining frequency error** | Up to ±0.05 ppm with a base station, ±0.1 ppm between UEs | At 7 GHz, looks like about 7.5 m/s and 15 m/s of target speed, or more |
+
+<sub>These are the study's "with error" options; its baseline assumes ideal values. The right column is calculated for this guide.</sub>
+
+**Worked example, UE monostatic:** the study limits transmit power when sending and receiving at the same time to `receiver saturation power + isolation`, with saturation at -20 dBm. With 15 dB isolation, the UE may transmit only **-5 dBm** instead of a typical 23 dBm. Those 28 dB cut the detection range to about **one fifth**. With 40 dB isolation, it could transmit 20 dBm.
+
+#### Test Setup
+
+```mermaid
+flowchart LR
+    G["Base station or<br/>base station emulator"] -->|"direct path"| U["UE on a<br/>rotating positioner"]
+    G -->|sensing signal| R["Radar target simulator"]
+    R -->|"artificial echo"| U
+    U -->|"sensing report"| C["Compare with<br/>known truth"]
+```
+
+The diagram shows **downlink bistatic**. For the other modes:
+
+- **Uplink bistatic:** reverse the arrows; the base station makes the report.
+- **UE monostatic:** the simulator receives from the UE and returns the echo to the same UE.
+- **UE to UE:** replace the base station with a second UE.
+
+The **positioner** turns the UE to known angles, because people hold a phone in any direction.
+
+#### Step-by-Step UE Test
+
+1. **Check the radio.** Measure total radiated power (TRP) and total radiated sensitivity (TRS). For FR1, reuse [TR 38.834](https://www.3gpp.org/dynareport/38834.htm) and [TS 38.161](https://www.3gpp.org/dynareport/38161.htm); for FR2, start from [TS 38.521-2](https://www.3gpp.org/dynareport/38521-2.htm). FR1 ends at 7.125 GHz, so higher cmWave bands need an adapted method.
+2. **Measure self-interference** (UE monostatic only) with no target, in free space and with a hand phantom. A hand close to the antenna changes the isolation.
+3. **Test one still target with a fixed UE** at a known position. This is the best-case reference.
+4. **Rotate the UE** through many directions. Report the median *and* the worst directions, not only the best one.
+5. **Add a hand or body phantom** and repeat. Compare detection range and angle error with free space.
+6. **Add clock error**, then check that the receiver corrects it using the direct path.
+7. **Add UE position and direction errors** from the table above.
+8. **Move the UE.** At 7 GHz, walking at 1.5 m/s shifts still objects by up to 35 Hz (bistatic) or 70 Hz (monostatic), so clutter can look like a moving target. Check that the UE's own motion is removed.
+9. **Run a long test** with data traffic. Record battery use, temperature, and whether performance drops when the UE gets hot.
+10. **Test several UE models.** Antennas and clocks differ, so one device does not represent all.
+
+#### UE-Specific KPIs
+
+Use the KPIs in [Section 8.6](#86-what-to-measure), plus these:
+
+| KPI | How to Measure | Why It Matters |
+| :--- | :--- | :--- |
+| **Spherical detection coverage** | Share of UE directions with detection ≥ 95% | Users do not aim their phones |
+| **Hand/body loss** | Change in sensing sensitivity with a phantom | Real use is worse than free space |
+| **Error from UE position** | Target error with real minus ideal UE position | Separates sensing errors from positioning errors |
+| **Own-motion error** | Speed error of a *still* target while the UE moves | Shows whether motion correction works |
+| **Energy per sensing update** | Extra energy with sensing on, divided by updates | Battery life |
+| **Report size and delay** | Bits and milliseconds per report | Uplink load and fusion timing |
+
+#### Using UEs in Sensor Fusion
+
+UEs can join the fusion tests in [Section 8.9](#89-sensor-fusion-ota-tests) as extra nodes. Add these checks:
+
+- **Weighting:** give a UE with poor position or clock quality less weight.
+- **Joining and leaving:** UEs appear, move, and disconnect. The track should survive.
+- **Fusion gain:** compare base stations alone with base stations + UEs, using the same target path.
+- **Wrong reports:** one faulty or dishonest UE must not break the fused result.
+
+#### Published Examples
+
+| Paper | What Was Done | Result | Limit |
+| :--- | :--- | :--- | :--- |
+| [2610.20923](https://arxiv.org/abs/2610.20923) | **Uplink bistatic**, measured: commercial 5G modem as UE (23 dBm), 3.75 GHz, 100 MHz | Walking person typically located within 0.5-1 m | Indoors, 3-6 m range, UE position known |
+| [2601.03535](https://arxiv.org/abs/2601.03535) (OpenISAC) | **Downlink bistatic**, measured: software-defined radio as UE, open-source code | Small drone detected with over-the-air synchronization | Not a commercial phone |
+| [2511.03837](https://arxiv.org/abs/2511.03837) | **UE-side channels**, measured at 79 GHz | Monostatic and bistatic views show low instantaneous correlation, so they may complement each other | Channel study, not a sensing test |
+| [2606.20413](https://arxiv.org/abs/2606.20413) | **Base station + UE fusion**, simulated indoor factory | UEs improve localization | Simulation only |
+
+No published chamber test of a commercial phone performing sensing was found in this search.
+
+**Privacy:** a UE belongs to a person, and its position is personal data. Get consent from test users, and store only the data the test needs.
+
+### 8.9 Sensor Fusion OTA Tests
 
 Good results from each sensor do not guarantee a good fused result. Fusion OTA testing asks: **"Do all sensors describe the same target, at the same time, in the same place, and is the combined answer better?"**
 
@@ -979,7 +1078,7 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 
 [2506.00624](https://arxiv.org/abs/2506.00624) describes a multi-node testbed with synchronized ground and flying nodes and centimeter-level positioning, built from commercial software-defined radios. [2507.12010](https://arxiv.org/abs/2507.12010) provides a public dataset from synchronized ground nodes and up to four drones. That dataset lets you try multi-node fusion **before** building your own setup.
 
-### 8.9 Outdoor and Field Tests
+### 8.10 Outdoor and Field Tests
 
 **Reference position:** put an RTK-GNSS receiver on the drone and log its time and position. As a rule of thumb, the reference should be about **10 times more accurate** than the limit you are testing. Align clocks and coordinate systems *before* the flight.
 
@@ -991,7 +1090,7 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 | [2305.13924](https://arxiv.org/abs/2305.13924) | 5G base stations serving users | About 1 m accuracy; tracking beyond 1.4 km | Drone, car, and pedestrian tracked together |
 | [2512.14608](https://arxiv.org/abs/2512.14608) | 16.3 GHz radar as an ISAC stand-in + RF sensors, RTK reference | Fused error similar to radar alone (about 22 m), but better coverage | Fusion can improve **coverage** even when accuracy stays the same |
 
-### 8.10 Common Mistakes
+### 8.11 Common Mistakes
 
 | Mistake | Consequence | Prevention |
 | :--- | :--- | :--- |
@@ -1002,9 +1101,10 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 | Tuning thresholds on the test data | Results do not repeat | Fix settings before the final test |
 | Testing sensing without data traffic | Resource conflicts appear in the field | Test both together |
 | Driving each sensor from a different scenario | Fusion looks bad, but the setup is wrong | Use one common target path and clock |
+| Testing a UE only in its best direction, in free space | Real-world range is much shorter | Rotate the UE and add a hand phantom |
 | Comparing fusion with the average sensor | Fusion gain looks too high | Compare with the best single sensor |
 
-### 8.11 Quick Checklist
+### 8.12 Quick Checklist
 
 - [ ] Pass limits and number of repetitions agreed before testing
 - [ ] Chamber and simulator calibrated, with uncertainty recorded
@@ -1013,6 +1113,7 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 - [ ] Distance, speed, angle, sensitivity, and resolution tested
 - [ ] Clutter, interference, and data traffic included
 - [ ] Bistatic pairs tested with a shared clock *and* with normal synchronization
+- [ ] UE sensing tested in many directions, with a hand phantom, and while moving (if UEs are used)
 - [ ] All sensors driven by one common scenario and clock
 - [ ] Fusion compared with the best single sensor
 - [ ] Fusion checked with time errors, position errors, late reports, and a lost node
