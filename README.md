@@ -10,7 +10,7 @@
 </p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, fusion server design and testing, and foundational standardization documents for 6G ISAC environments.
 
 ## Table of Contents
 
@@ -72,6 +72,14 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [10.6 Handling Unidentified Targets](#106-handling-unidentified-targets)
   - [10.7 How Sensor Fusion Helps, and What It Costs](#107-how-sensor-fusion-helps-and-what-it-costs)
   - [10.8 KPIs and Checklist](#108-kpis-and-checklist)
+- [11. The Sensor Fusion Server](#11-the-sensor-fusion-server)
+  - [11.1 Where It Sits](#111-where-it-sits)
+  - [11.2 How It Interacts With Other Parts](#112-how-it-interacts-with-other-parts)
+  - [11.3 Inside the Server](#113-inside-the-server)
+  - [11.4 Sizing the Server](#114-sizing-the-server)
+  - [11.5 Testing the Server](#115-testing-the-server)
+  - [11.6 Related Work](#116-related-work)
+  - [11.7 Checklist](#117-checklist)
 
 ---
 
@@ -365,7 +373,7 @@ flowchart LR
     S -->|sensing result| T["Trusted application (AF)"]
 ```
 
-The SenF may be split into control (SenF-C) and processing (SenF-P) parts, with no standardized interface between them in Release 20.
+The SenF may be split into control (SenF-C) and processing (SenF-P) parts, with no standardized interface between them in Release 20. For its location, message flow, sizing, and testing, see [Section 11](#11-the-sensor-fusion-server).
 
 TR 38.765 defines four measurement levels. The level decides how much processing the gNB does and what is left for the SenF to fuse:
 
@@ -484,13 +492,13 @@ No single algorithm does all of this. It takes a chain of six steps, where each 
 
 ```mermaid
 flowchart LR
-    E["Received echoes"] --> A["1. Clutter suppression"]
-    A --> B["2. 2D FFT"]
-    B --> C["3. CFAR detection"]
-    C --> G["4. Angle estimation"]
-    G --> D["5. WLS fusion"]
+    E["Received echoes"] --> A["Step 1<br/>Clutter suppression"]
+    A --> B["Step 2<br/>2D FFT"]
+    B --> C["Step 3<br/>CFAR detection"]
+    C --> G["Step 4<br/>Angle estimation"]
+    G --> D["Step 5<br/>WLS fusion"]
     O["Detections from<br/>other base stations"] --> D
-    D --> F["6. EKF tracking"]
+    D --> F["Step 6<br/>EKF tracking"]
     F --> H["Position, speed, path"]
 ```
 
@@ -1861,3 +1869,308 @@ flowchart TB
 - [ ] Minimum scan rate is defined, and "not monitored" differs from "empty"
 - [ ] A process with time limits exists for unidentified targets
 - [ ] Fusion is compared with communication only *and* with one sensor
+
+---
+
+## 11. The Sensor Fusion Server
+
+The fusion server receives data from many sensors and turns it into **one result**. This section explains where it sits, what it exchanges with other parts, how to size it, and how to test it.
+
+**Status, checked December 2026:** "fusion server" is not a 3GPP term. The closest 3GPP function is the **Sensing Function (SenF)** in [TS 23.137](https://www.3gpp.org/dynareport/23137.htm). Some details there are still open, and 3GPP leaves the fusion method itself to the implementation.
+
+### 11.1 Where It Sits
+
+There are really **two** fusion roles:
+
+| Role | Combines | Location in Release 20 | Defined by 3GPP? |
+| :--- | :--- | :--- | :--- |
+| **Radio fusion** | Several base stations | Sensing Function (SenF), a core network function | Yes: role and interfaces, but not the algorithm |
+| **Multi-sensor fusion** | SenF results + camera, LiDAR, and other data | Application server (AF) | No: Release 20 sensing covers 3GPP radio signals only |
+
+```mermaid
+flowchart LR
+    subgraph RAN["Radio network"]
+        G1["gNB 1"]
+        G2["gNB 2"]
+    end
+    subgraph CORE["Core network"]
+        S["Sensing Function (SenF)<br/>RADIO FUSION"]
+        N["NEF"]
+        R["NRF"]
+    end
+    subgraph APP["Application side"]
+        A["Application server (AF)<br/>MULTI-SENSOR FUSION"]
+        U["User display or<br/>drone control"]
+    end
+    C["Cameras / LiDAR"]
+    G1 <-->|"SEN2 (Ns)"| S
+    G2 <-->|"SEN2 (Ns)"| S
+    S <-->|SEN1| N
+    N <-->|N33| A
+    S -.->|"SEN3 (trusted AF only)"| A
+    S -.->|registers| R
+    C -->|"not standardized"| A
+    A --> U
+```
+
+#### Where to Install It
+
+3GPP defines the *function*, not the building or machine. The choice is a design decision:
+
+| Place | Advantage | Disadvantage | Best For |
+| :--- | :--- | :--- | :--- |
+| **At the base station** | Shortest delay, raw data stays local | Sees only its own area; limited computing | First processing, fusion within one site |
+| **Edge site** (near several base stations) | Short delay, sees a whole area | More sites to operate | **Recommended start:** drone tracking, camera fusion |
+| **Central data center** | Large computing power, wide view | Longer delay, more transport | Wide-area monitoring, AI training |
+
+**Is distance a problem?** Light in fiber needs about 1 ms for a 100 km round trip, and 5 ms for 500 km. Routers, waiting lines, and processing usually add more than the fiber. The bigger reason for the edge is often **data volume**, not distance.
+
+**Suggested split:** each base station detects points (Level C), the edge server combines them, and the central site handles long-term storage and AI training.
+
+### 11.2 How It Interacts With Other Parts
+
+| Part | Sends to SenF | Receives From SenF | Interface |
+| :--- | :--- | :--- | :--- |
+| **Base station (gNB)** | Supported area, sensing data, failure messages | Area, duration, reporting type, measurement ID | SEN2, using Ns (TS 38.480 / 38.482 / 38.483) |
+| **NEF** | Requests from external applications | Results and status | SEN1 |
+| **Trusted application** | Requests | Results and status | SEN3 |
+| **External application** | Requests, through the NEF | Results, through the NEF | N33 |
+| **NRF** | - | Registration with service area, so that others can find the SenF | Nnrf |
+| **Management system (OAM)** | Configuration and permissions | Alarms and statistics (vendor-specific) | Operator-specific |
+
+#### Normal Message Flow
+
+```mermaid
+sequenceDiagram
+    participant A as Application (AF)
+    participant N as NEF
+    participant S as SenF
+    participant G as Base stations
+    Note over G,S: Before: Ns Setup, base stations report supported areas
+    A->>N: 1. Request (area, time, accuracy)
+    N->>N: 2. Check permission, find SenF
+    N->>S: 3. Forward request
+    S->>S: 4. Check permission, select base stations
+    S-->>A: 5. Accepted (through NEF)
+    S->>G: 6. Sensing Request (measurement ID, area)
+    G-->>S: 7. Sensing Response
+    loop Until stopped
+        G->>S: 8. Sensing Report
+        S->>S: 9. Align, match, fuse, track
+        S-->>A: 10. Result (through NEF)
+    end
+```
+
+<sub>Simplified from TS 23.137, clause 6.2.1, and TR 38.765, clause 8. A trusted application contacts the SenF directly. The multi-sensor fusion with cameras happens in the application after step 10.</sub>
+
+#### Details That Affect Your Design
+
+1. **One request, one SenF.** Changing to another SenF during a request is **not supported** in Release 20. The server must therefore be reliable *by itself*, for example with a standby copy.
+2. **Three report types:** once, periodic, or on an event (for example, an object enters an area).
+3. **"No object" is a valid result.** It must be clearly different from "sensing failed" or "area not covered".
+4. **Results include an object ID.** Keeping the same ID for the same object depends on your tracking quality.
+5. **The SenF can react.** If results are not good enough, it may choose other base stations or change the settings.
+6. **A base station can stop sensing** and send a failure message. The server must continue with the others.
+
+### 11.3 Inside the Server
+
+```mermaid
+flowchart LR
+    I["Step 1<br/>Receive<br/>and check"] --> B["Step 2<br/>Buffer<br/>by time"]
+    B --> L["Step 3<br/>Align<br/>position"]
+    L --> M["Step 4<br/>Match"]
+    M --> F["Step 5<br/>Fuse"]
+    F --> T["Step 6<br/>Track"]
+    T --> O["Step 7<br/>Check quality<br/>and send"]
+    T -.->|"change settings"| X["Sensing control"]
+    I -.-> H["Health monitor<br/>and logs"]
+    O -.-> H
+```
+
+| Step | Main Task | See |
+| :--- | :--- | :--- |
+| 1. Receive and check | Reject damaged, repeated, or impossible reports | [Section 8.12](#812-sensor-fusion-security-tests) |
+| 2. Buffer | Put reports in time order | [Section 9.3](#93-late-reports-and-shared-errors) |
+| 3. Align | Convert to one map | [Section 9.1](#91-aligning-the-sensors) |
+| 4-6. Match, fuse, track | Create stable targets | [Section 9.2](#92-matching-and-tracking-targets) |
+| 7. Check and send | Add confidence, compare with the requested quality | [Section 7.5](#75-kpis-for-performance-and-efficiency) |
+
+**Keep control and processing separate.** 3GPP names these parts SenF-C and SenF-P, with no standard interface between them. If the processing part is overloaded, the control part can still answer requests and reduce the load.
+
+### 11.4 Sizing the Server
+
+#### Incoming Data
+
+| Example | Calculation | Load |
+| :--- | :--- | :--- |
+| **Level C**, 100 base stations, 1 report per second | 100 × 20 kb × 1 | 2 Mbit/s |
+| **Level C**, 100 base stations, 10 reports per second | 100 × 20 kb × 10 | 20 Mbit/s |
+| **Level B**, 10 transmission points, 50 Mb each, once per second | 10 × 50 Mb × 1 | 500 Mbit/s |
+| **Level B**, 10 transmission points, 10 Gb each, once per second | 10 × 10 Gb × 1 | 100 Gbit/s |
+
+<sub>The payload sizes are examples within the ranges of TR 38.765 (see [Section 6.3](#63-where-fusion-happens)). Protocol overhead is not included.</sub>
+
+For Level C, the network is rarely the limit. For Level B, it usually is.
+
+#### Processing Time
+
+**Never plan for 100% load.** When reports arrive randomly, waiting time grows quickly:
+
+| Server Load | Average Time | Slowest 1% |
+| :--- | :--- | :--- |
+| 50% | 2 × processing time | 9 × |
+| 70% | 3.3 × | 15 × |
+| 80% | 5 × | 23 × |
+| 90% | 10 × | 46 × |
+| 95% | 20 × | 92 × |
+
+<sub>Simple queue model (M/M/1). Real servers differ, but the shape is typical.</sub>
+
+*Example:* if one report needs 2 ms, 1% of the reports take longer than about 46 ms at 80% load, and 92 ms at 90%. **Plan for at most 60-70%** in the busiest hour.
+
+Two more effects need attention:
+
+- **Bursts:** base stations often report at the same moment. Spread the report times if possible.
+- **Number of targets:** the work of global matching can grow with the *third power*, so twice the targets may need up to eight times the work. Divide the area into smaller regions, and remove impossible matches first.
+
+#### Delay Budget
+
+Set one total limit, then divide it. Example for a drone tracking application with a 500 ms target:
+
+| Part | Example Budget |
+| :--- | :--- |
+| Sensing look (7 GHz, Section 7.6) | 64 ms |
+| Base station processing | 50 ms |
+| Transport to the server | 10 ms |
+| Waiting for late reports (buffer) | 100 ms |
+| Matching, fusion, tracking | 50 ms |
+| Result to the application | 26 ms |
+| **Reserve** | 200 ms |
+
+At 50 m/s, a drone moves **25 m in 500 ms**. Always send the measurement time with the result, so that the application can correct for this.
+
+### 11.5 Testing the Server
+
+Most server tests need **no radio and no chamber**. You can replace base stations with software that sends prepared data, and start testing early.
+
+```mermaid
+flowchart LR
+    D["Scenario with<br/>known truth"] --> E["Simulated base stations<br/>and cameras"]
+    E -->|"reports"| V["Fusion server<br/>(under test)"]
+    X["Fault generator:<br/>delay, loss, errors"] -.-> E
+    V --> C["Compare"]
+    D --> C
+    C --> K["Accuracy, delay,<br/>stability"]
+```
+
+#### Test Stages
+
+| Stage | Setup | Purpose |
+| :--- | :--- | :--- |
+| **1. Module** | One step alone (for example, matching) | Find errors early |
+| **2. Replay** | Recorded or simulated data at normal speed | Correct results |
+| **3. Interface** | Simulated base stations, NEF, and NRF | Correct messages |
+| **4. Load** | Many simulated base stations and targets | Limits and delay |
+| **5. Failure** | Stop parts on purpose | Recovery |
+| **6. Real radio** | Chamber, then field ([Section 8](#8-ota-testing-guide-for-isac)) | Complete system |
+
+#### Test Cases
+
+**A. Function**
+
+| Test | Expected Result |
+| :--- | :--- |
+| One target seen by one base station | Correct position, one object ID |
+| Same target seen by three base stations | **One** object, not three, and lower error |
+| Target moves from one area to the next | Object ID stays the same |
+| Two targets cross | IDs are not exchanged |
+| No target | Report says "no object" |
+| All base stations of an area fail | Report says "not available", **not** "no object" |
+| Same input sent twice in separate runs | Same output both times |
+
+**B. Interfaces**
+
+| Test | Expected Result |
+| :--- | :--- |
+| Base station connects, changes its area, and disconnects | Server updates its list |
+| Request for an area without coverage | Rejected with a clear reason |
+| Request without permission | Rejected and logged |
+| Request changed or cancelled while running | Settings updated; resources released everywhere |
+| Each report type: once, periodic, event | Correct number and time of reports |
+| Message with missing, wrong, or unknown content | Error reported; server continues |
+| Base station sends a failure message | Server continues with others and lowers confidence |
+
+**C. Load**
+
+| Test | Expected Result |
+| :--- | :--- |
+| Increase base stations step by step | Delay stays within budget up to the planned number |
+| Increase targets step by step | No sudden collapse |
+| All reports arrive at the same moment | Handled within the delay budget |
+| 120-150% of the planned load | **Controlled** reduction: important areas first, clear warning |
+| Many requests at once | Fair handling; limit per application |
+
+**D. Failure and recovery**
+
+| Test | Expected Result |
+| :--- | :--- |
+| Stop the server process | Standby takes over; tracks return |
+| Restart during tracking | Requests restored; no old targets shown as new |
+| Lose the network link for 1, 10, and 60 s | Tracks continue or end correctly; no burst of old results |
+| Clock jumps by 1 s | Detected; wrong times are not used |
+| Storage full | Warning; live results continue |
+| One base station sends wrong data | Limited effect (see [Section 8.12](#812-sensor-fusion-security-tests)) |
+
+**E. Long run and updates**
+
+| Test | Expected Result |
+| :--- | :--- |
+| Run for at least 72 hours with changing load | No growth in memory or delay |
+| Software update during operation | Short, planned interruption or none |
+| New AI model or settings | All tests repeated; old and new results compared |
+| Return to the previous version | Works within the planned time |
+
+#### Server KPIs
+
+| KPI | How to Measure | Example Target |
+| :--- | :--- | :--- |
+| **End-to-end delay** | Measurement time to result, median and 99% | Within the delay budget |
+| **Reports processed** | Per second, at the delay limit | Planned load + 50% |
+| **Reports discarded** | Late or invalid / all | Below 5%, and always counted |
+| **Duplicate objects** | Extra objects / real objects | Close to 0 |
+| **ID changes** | Per track or per hour | Compare versions |
+| **Recovery time** | Failure to first correct result | Set by the application |
+| **Availability** | Working time / total time | Set by the application |
+| **Honest status** | Failures reported as "no object" | **Zero** |
+
+**The most important test:** make sure the server never reports an empty sky when it is actually blind. For drone detection, this error is worse than a clear failure message.
+
+#### Tips for Reliable Tests
+
+1. **Synchronize the clocks** of the test tools and the server; otherwise the delay results are wrong.
+2. **Send data at a fixed rate,** even when the server is slow. If the test tool waits for the server, it hides the real delay.
+3. **Record all input,** so that every error can be replayed.
+4. **Use the output of your own simulation** ([Section 7.6](#76-suggested-simulation-plan), steps 5-8) as test input.
+
+### 11.6 Related Work
+
+| Source | What It Covers | Useful For |
+| :--- | :--- | :--- |
+| [2411.10138](https://arxiv.org/abs/2411.10138) (KOMSENS-6G project) | Architecture proposal with new network parts for processing sensing signals | Comparing with the 3GPP design |
+| [2603.29146](https://arxiv.org/abs/2603.29146) | Sensing and AI at the network edge with open RAN applications, including a testbed | Edge location |
+| [2512.06493](https://arxiv.org/abs/2512.06493) | Open-source framework for real-time AI on a GPU base station; about 0.08 ms framework delay per slot | Processing at the base station |
+| [2410.22956](https://arxiv.org/abs/2410.22956) | Prototype with one-node, two-node, and network sensing, and synchronized data from several sensor types | Building a complete test system |
+
+No public test specification for a Sensing Function or a sensor fusion server was found in this search. The test cases above are engineering guidance based on TS 23.137, TR 38.765, and common server testing practice.
+
+### 11.7 Checklist
+
+- [ ] Role is clear: radio fusion (SenF), multi-sensor fusion (application), or both
+- [ ] Location chosen by delay, data volume, and coverage area
+- [ ] Delay budget written down for every step
+- [ ] Load at the busiest hour stays below 60-70%
+- [ ] Standby solution exists, because the SenF cannot be changed during a request
+- [ ] "No object", "failed", and "not covered" are three different answers
+- [ ] Function, interface, load, failure, and long-run tests passed
+- [ ] Security tests from Section 8.12 repeated on the complete server
+- [ ] Every input can be recorded and replayed
