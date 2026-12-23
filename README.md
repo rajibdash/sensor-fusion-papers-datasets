@@ -51,9 +51,11 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [8.7 Bistatic Sensing Tests](#87-bistatic-sensing-tests)
   - [8.8 UE-Based Sensing Tests](#88-ue-based-sensing-tests)
   - [8.9 Sensor Fusion OTA Tests](#89-sensor-fusion-ota-tests)
-  - [8.10 Outdoor and Field Tests](#810-outdoor-and-field-tests)
-  - [8.11 Common Mistakes](#811-common-mistakes)
-  - [8.12 Quick Checklist](#812-quick-checklist)
+  - [8.10 Waveform and TDD/FDD Pattern Tests](#810-waveform-and-tddfdd-pattern-tests)
+  - [8.11 AI Target Identification Tests](#811-ai-target-identification-tests)
+  - [8.12 Outdoor and Field Tests](#812-outdoor-and-field-tests)
+  - [8.13 Common Mistakes](#813-common-mistakes)
+  - [8.14 Quick Checklist](#814-quick-checklist)
 
 ---
 
@@ -1078,7 +1080,160 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 
 [2506.00624](https://arxiv.org/abs/2506.00624) describes a multi-node testbed with synchronized ground and flying nodes and centimeter-level positioning, built from commercial software-defined radios. [2507.12010](https://arxiv.org/abs/2507.12010) provides a public dataset from synchronized ground nodes and up to four drones. That dataset lets you try multi-node fusion **before** building your own setup.
 
-### 8.10 Outdoor and Field Tests
+### 8.10 Waveform and TDD/FDD Pattern Tests
+
+The waveform and the uplink/downlink pattern decide **when and where the base station can "look"**. If they change, range, speed limits, and false targets change too, even when the hardware is the same. Test every pattern the product will use.
+
+**Status, checked December 2026:** the draft 6G study [TR 38.760-1](https://www.3gpp.org/dynareport/38760-1.htm) uses CP-OFDM as the starting point and benchmark for sensing waveforms. It lists DDDSU (three downlink slots, one special, one uplink) with 30 kHz spacing among its 4 GHz evaluation assumptions.
+
+#### Which Setting Affects What
+
+| Setting | What It Controls | If Set Badly |
+| :--- | :--- | :--- |
+| **Bandwidth** | Range resolution | Close targets merge |
+| **Total sensing time** | Speed resolution | Slow targets hide in clutter |
+| **Spacing between sensing symbols** | Highest speed without ambiguity | Fast targets show the wrong speed |
+| **Gaps in time** (TDD uplink) | False peaks in speed | Ghost targets |
+| **Gaps in frequency** (comb pattern) | False peaks in range | Ghost targets |
+| **Cyclic prefix length** | Longest echo delay without interference between symbols | Strong distant echoes raise the noise floor |
+
+#### TDD: The Gap Problem
+
+A TDD base station cannot use its own signal for sensing during uplink. These regular gaps create **ghost peaks** at regular speed steps.
+
+**Example at 7 GHz, 30 kHz spacing, 20 ms sensing time** (simulated for this guide, no window, 6 downlink symbols in the special slot):
+
+| Pattern | Repeats Every | Ghost Spacing | Strongest Ghost vs. Real Target |
+| :--- | :--- | :--- | :--- |
+| DDDSU, all downlink symbols used | 2.5 ms | 8.6 m/s | About 10 dB weaker |
+| DDDDDDDSUU, all downlink symbols used | 5 ms | 4.3 m/s | About 9 dB weaker |
+| Only **one** sensing symbol per DDDSU pattern | 2.5 ms | 8.6 m/s | **Equal**: real speed is unclear beyond ±4.3 m/s |
+
+Strong *still* objects create ghosts at the same steps, so a building can look like a moving drone. [2406.12828](https://arxiv.org/abs/2406.12828) reports this TDD effect in a millimeter-wave ISAC proof of concept and compares ways to reduce it.
+
+#### FDD: The Frequency Problem
+
+An FDD base station transmits on one frequency and normally receives on another. To hear its own echo, it needs an **extra receiver on the downlink frequency** and strong isolation, because it transmits all the time. Without that receiver, use bistatic sensing. The advantage is that there are no uplink gaps, so sensing symbols can be spaced more evenly.
+
+#### Test Cases
+
+| Test | How | What to Check |
+| :--- | :--- | :--- |
+| **Reference** | Evenly spaced sensing symbols, no gaps | Best-case range, speed, and detection |
+| **Each TDD pattern** | Same target, change only the pattern | Ghost level, speed error, detection |
+| **Fast target** | Raise the simulated speed past the limit | Where the reported speed becomes wrong |
+| **Target on a ghost** | Weak target at a ghost speed of a strong one | Whether the weak target is still found |
+| **Strong still object** | Large echo at zero speed, no moving target | Ghosts reported as moving targets |
+| **Pattern switch** | Change the pattern *during* tracking | Track loss, recovery time, wrong settings used |
+| **Sparse signals** | Compare full signal, comb pattern, and reference signals only | Ghosts in range; accuracy per used resource |
+| **Long range** | Target beyond the cyclic prefix distance (about 350 m at 30 kHz) | Gradual loss and higher noise floor |
+| **Light and heavy traffic** | Change the amount of user data | Whether sensing needs data symbols to work |
+| **FDD receiver** | Transmit at full power, receive on the downlink frequency | Isolation, noise floor, uplink impact |
+| **Neighbor with a different pattern** | Second cell transmits while the first listens | Interference and false alarms |
+
+**KPIs to add:** strongest ghost level (dB below the real target), ghost false alarm rate, largest correct speed, recovery time after a pattern switch, and sensing overhead.
+
+#### How to Reduce Ghosts
+
+1. **Use more downlink symbols**, not only one burst per pattern.
+2. **Vary the spacing** of sensing symbols. This spreads ghosts out, but raises the background level.
+3. **Combine signals** with different patterns. [2408.00679](https://arxiv.org/abs/2408.00679) combines positioning and demodulation reference signals to remove speed ambiguity (simulated).
+4. **Use tracking history.** Real targets move consistently; ghosts often do not. [2611.06227](https://arxiv.org/abs/2611.06227) uses past estimates to remove range ghosts.
+5. **Fuse several nodes.** Nodes with *different* patterns or carrier frequencies create ghosts at different speeds, so fusion can reject them. If all nodes use the same pattern and frequency, this helps less.
+
+A window function lowers ordinary sidelobes, but does **not** remove ghosts caused by regular gaps.
+
+### 8.11 AI Target Identification Tests
+
+Detection answers "Is something there?" **Identification** answers "Is it a drone, a bird, or a car?" AI models often do this from **micro-Doppler**: small frequency changes caused by rotating blades or flapping wings.
+
+#### Does the Base Station Need Continuous Training?
+
+**No.** Changing the TDD pattern or waveform does not by itself require continuous training. It depends on the processing step:
+
+| Processing Step | When the Pattern Changes |
+| :--- | :--- |
+| FFT, CFAR, angle estimation, classical fusion, tracking | **No training.** Load the new settings and recheck thresholds |
+| AI model trained on **many** patterns | Usually no retraining, but **test it** on the new pattern |
+| AI model trained on **one** pattern | Expect lower accuracy; adapt or retrain |
+
+The pattern matters to AI because gaps add regular lines to the micro-Doppler image. At a 2.5 ms repeat, these lines are 400 Hz apart, and a model may confuse them with rotor blades.
+
+#### Recommended Approach
+
+```mermaid
+flowchart LR
+    T["Train on many<br/>patterns and sites"] --> V["Test on unseen<br/>patterns and sites"]
+    V --> D["Deploy"]
+    D --> M["Monitor"]
+    M -->|"performance OK"| D
+    M -->|"performance drops"| F["Fall back to<br/>safe mode"]
+    F --> R["Collect checked data<br/>and retrain"]
+    R --> V
+```
+
+1. **Train on variety:** several patterns, bandwidths, signal levels, distances, and angles.
+2. **Tell the model the current pattern,** or convert all data to one common format first.
+3. **Monitor** confidence, class mix, and agreement with other sensors.
+4. **Fall back** to "unknown target" with normal tracking when the model is unsure.
+5. **Retrain only when needed,** then repeat the full test before deployment.
+
+**Avoid uncontrolled continuous training.** The model can learn from its own mistakes, forget rare targets, and change behavior after it was approved. 3GPP has studied model monitoring, switching, and fallback for the 5G air interface in [TR 38.843](https://www.3gpp.org/dynareport/38843.htm). Its use cases are channel feedback, beam management, and positioning, not target identification, but the same ideas apply.
+
+#### When to Retrain
+
+| Change | Retrain? |
+| :--- | :--- |
+| New TDD pattern **inside** the trained range | No; run a short check |
+| New pattern, bandwidth, or band **outside** the trained range | Likely |
+| New type of drone or other target | Likely; until then it should be reported as "unknown" |
+| New site with different clutter | Check first; retrain if accuracy drops |
+| New antenna or radio hardware | Check first; recalibrate before retraining |
+| Slow drop in accuracy over months | Find the cause first; it may be hardware drift, not the model |
+
+#### Test Cases
+
+| Test | How | What It Shows |
+| :--- | :--- | :--- |
+| **Known conditions** | Same patterns and targets as in training | Best-case accuracy |
+| **Unseen pattern** | Keep one TDD pattern out of training, then test on it | Whether the model depends on the pattern |
+| **Unseen site** | Keep one site out of training | Whether it learned the target or the background |
+| **Unknown target** | Present a target type not used in training | Whether it says "unknown" instead of guessing |
+| **Weak signal** | Lower the echo strength step by step | Where identification fails; often before detection does |
+| **Bird versus drone** | Similar size, speed, and distance | The most important confusion |
+| **Pattern switch** | Change the pattern during tracking | Whether the label jumps |
+| **Monitoring** | Create a known problem on purpose | Time until the system notices and falls back |
+| **After retraining** | Repeat **all** old tests | Whether old targets were forgotten |
+
+**Simulator warning:** a basic target simulator creates only distance, speed, and strength. For identification, it must also reproduce **micro-Doppler**, or you must use a real drone with spinning rotors.
+
+**Data split:** never put parts of the same flight in both training and test data. The results will look much better than they really are.
+
+#### KPIs
+
+| KPI | How to Measure |
+| :--- | :--- |
+| **Accuracy per class** | Correct / all, for each class; do not report only the average |
+| **Missed drones and false drone alarms** | Drone labeled as something else; bird labeled as drone |
+| **Accuracy loss on unseen patterns** | Known-pattern accuracy minus unseen-pattern accuracy |
+| **Unknown-target detection** | Share of new target types reported as "unknown" |
+| **Confidence honesty** | Whether 90% confidence is correct about 90% of the time |
+| **Decision time** | Time from first detection to a stable label |
+| **Monitoring delay** | Time from a problem to an alarm or fallback |
+
+**With sensor fusion:** repeat each test with radio only, camera only, and both. A camera helps to separate birds from drones in daylight, while radio still works at night. Check that a wrong label from one sensor does not overrule strong evidence from the other.
+
+#### Published Examples
+
+| Paper | What Was Done | Lesson |
+| :--- | :--- | :--- |
+| [2603.13112](https://arxiv.org/abs/2603.13112) (AirGuard) | Drone versus bird, micro-Doppler + range profile, simulated | Combining both features gave above 98% for each target type; each feature alone confused some targets |
+| [2611.15612](https://arxiv.org/abs/2611.15612) | Unknown drone types with passive 5G radar | Classifiers can fail silently on new types; the wrong kind of synthetic data made this much worse |
+| [2610.21225](https://arxiv.org/abs/2610.21225) | Rotor speed and direction from OFDM micro-Doppler, simulated and measured | Several base stations see the rotor from different angles, without needing phase synchronization |
+
+No published test of target identification across *changing TDD patterns* was found in this search, so treat the unseen-pattern test as essential.
+
+### 8.12 Outdoor and Field Tests
 
 **Reference position:** put an RTK-GNSS receiver on the drone and log its time and position. As a rule of thumb, the reference should be about **10 times more accurate** than the limit you are testing. Align clocks and coordinate systems *before* the flight.
 
@@ -1090,7 +1245,7 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 | [2305.13924](https://arxiv.org/abs/2305.13924) | 5G base stations serving users | About 1 m accuracy; tracking beyond 1.4 km | Drone, car, and pedestrian tracked together |
 | [2512.14608](https://arxiv.org/abs/2512.14608) | 16.3 GHz radar as an ISAC stand-in + RF sensors, RTK reference | Fused error similar to radar alone (about 22 m), but better coverage | Fusion can improve **coverage** even when accuracy stays the same |
 
-### 8.11 Common Mistakes
+### 8.13 Common Mistakes
 
 | Mistake | Consequence | Prevention |
 | :--- | :--- | :--- |
@@ -1102,9 +1257,11 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 | Testing sensing without data traffic | Resource conflicts appear in the field | Test both together |
 | Driving each sensor from a different scenario | Fusion looks bad, but the setup is wrong | Use one common target path and clock |
 | Testing a UE only in its best direction, in free space | Real-world range is much shorter | Rotate the UE and add a hand phantom |
+| Testing only one TDD pattern | Ghosts and speed limits appear after a network change | Test every pattern, and switch during tracking |
+| Splitting one flight into training and test data | AI accuracy looks too high | Keep whole flights and sites separate |
 | Comparing fusion with the average sensor | Fusion gain looks too high | Compare with the best single sensor |
 
-### 8.12 Quick Checklist
+### 8.14 Quick Checklist
 
 - [ ] Pass limits and number of repetitions agreed before testing
 - [ ] Chamber and simulator calibrated, with uncertainty recorded
@@ -1114,6 +1271,9 @@ Always compare with the **best** single sensor, using the same runs. Definitions
 - [ ] Clutter, interference, and data traffic included
 - [ ] Bistatic pairs tested with a shared clock *and* with normal synchronization
 - [ ] UE sensing tested in many directions, with a hand phantom, and while moving (if UEs are used)
+- [ ] Every TDD/FDD pattern tested, including ghost level and a pattern switch during tracking
+- [ ] AI identification tested on unseen patterns, unseen sites, and unknown targets (if AI is used)
+- [ ] AI monitoring, fallback, and retraining rules agreed and tested (if AI is used)
 - [ ] All sensors driven by one common scenario and clock
 - [ ] Fusion compared with the best single sensor
 - [ ] Fusion checked with time errors, position errors, late reports, and a lost node
