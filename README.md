@@ -45,12 +45,14 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [8.1 The Basic Idea](#81-the-basic-idea)
   - [8.2 Four Test Stages](#82-four-test-stages)
   - [8.3 Choosing a Chamber Method](#83-choosing-a-chamber-method)
-  - [8.4 Step-by-Step Chamber Test](#84-step-by-step-chamber-test)
-  - [8.5 What to Measure](#85-what-to-measure)
-  - [8.6 Testing Sensor Fusion Over the Air](#86-testing-sensor-fusion-over-the-air)
-  - [8.7 Outdoor and Field Tests](#87-outdoor-and-field-tests)
-  - [8.8 Common Mistakes](#88-common-mistakes)
-  - [8.9 Quick Checklist](#89-quick-checklist)
+  - [8.4 Basic Radio Checks Before Sensing](#84-basic-radio-checks-before-sensing)
+  - [8.5 Step-by-Step Chamber Test](#85-step-by-step-chamber-test)
+  - [8.6 What to Measure](#86-what-to-measure)
+  - [8.7 Bistatic Sensing Tests](#87-bistatic-sensing-tests)
+  - [8.8 Sensor Fusion OTA Tests](#88-sensor-fusion-ota-tests)
+  - [8.9 Outdoor and Field Tests](#89-outdoor-and-field-tests)
+  - [8.10 Common Mistakes](#810-common-mistakes)
+  - [8.11 Quick Checklist](#811-quick-checklist)
 
 ---
 
@@ -783,7 +785,27 @@ The base station must see a flat wavefront, as if the target were far away. The 
 
 No 7 GHz example was found in this search, so plan extra time to validate a cmWave setup.
 
-### 8.4 Step-by-Step Chamber Test
+### 8.4 Basic Radio Checks Before Sensing
+
+Check the radio first. If the beam points the wrong way or the power is low, every sensing result will be wrong, and the cause will be hard to find later.
+
+| Check | What It Means | How It Affects Sensing | Existing Method to Reuse |
+| :--- | :--- | :--- | :--- |
+| **EIRP** | Power radiated in the beam direction | Low EIRP shortens detection range | TS 38.141-2, clause 6.2 |
+| **TRP** (total radiated power) | Power radiated in all directions together | Confirms total output power | TS 38.141-2, clause 6.3 |
+| **Beam pointing** | Actual versus commanded direction | A 1° error moves a target at 500 m by 8.7 m | Compare the measured beam peak with the command |
+| **Beam pattern** | Main beam width and sidelobes | Sidelobes create false targets in wrong directions | Near-field scan or compact range (TR 37.941) |
+| **Receiver sensitivity (EIS)** | Weakest signal received correctly | Shows receiver health, but is **not** sensing sensitivity | TS 38.141-2, clauses 7.2 and 7.3 |
+| **Frequency error** | Offset from the correct carrier | Matters most when transmitter and receiver use different clocks | TS 38.141-2, clause 6.6.2 |
+| **Gain and phase between antennas** | Match across the array | Mismatch causes angle errors | Array calibration, checked across the scan range |
+
+These clauses were written for *communication* signals. Repeat the EIRP, beam pointing, and beam pattern checks with the **actual sensing signal**, at the center and edges of the scan range, and at the lowest, middle, and highest frequency. The last step reveals beam squint.
+
+**Why EIS is not enough:** EIS checks whether data is decoded. Sensing combines many symbols, so it can detect echoes far weaker than a decodable signal. Measure sensing sensitivity separately (step 7 in [Section 8.5](#85-step-by-step-chamber-test)).
+
+### 8.5 Step-by-Step Chamber Test
+
+These steps are for one base station that both transmits and receives. For two nodes, see [Section 8.7](#87-bistatic-sensing-tests).
 
 1. **Define the test.** Choose the target type, distance, speed, angle, and pass limits.
 2. **Calibrate the chamber.** Measure path loss, probe positions, and the flatness of the wavefront.
@@ -803,7 +825,7 @@ No 7 GHz example was found in this search, so plan extra time to validate a cmWa
 - **Shortest target distance:** it cannot be less than the chamber distance plus the simulator's internal delay.
 - **Echo strength:** a real echo loses `(4π)³R⁴ / (λ²σ)` between isotropic antennas (`R` = distance, `σ` = RCS). For a small drone at 500 m and 7 GHz, that is **about 181 dB**. The path to and from a simulator 10 m away loses only about 139 dB, so the simulator must supply the remaining difference, including its antenna gains.
 
-### 8.5 What to Measure
+### 8.6 What to Measure
 
 | Test Case | KPI | Example Limit | Common Cause of Failure |
 | :--- | :--- | :--- | :--- |
@@ -822,23 +844,142 @@ No 7 GHz example was found in this search, so plan extra time to validate a cmWa
 
 **How many repetitions?** A few successes prove little. To show 95% detection with 95% confidence, you need **59 successes in a row with no miss**. To *estimate* a rate near 95% within ±2 points, you need about **460 independent trials**. The same numbers apply to a 5% false alarm limit.
 
-### 8.6 Testing Sensor Fusion Over the Air
+### 8.7 Bistatic Sensing Tests
 
-A good result from each sensor does not guarantee a good fused result. These extra checks target fusion:
+In **monostatic** sensing, one base station transmits and receives. In **bistatic** sensing, one transmits and *another* receives. Bistatic operation avoids most self-interference, but adds a new problem: the two nodes must agree on time and frequency.
 
-| Check | How | What It Reveals |
+```mermaid
+flowchart LR
+    A["Base station A<br/>(transmits)"] -->|sensing signal| R["Radar target simulator"]
+    R -->|"artificial echo"| B["Base station B<br/>(receives)"]
+    A -->|"direct path<br/>(known delay)"| B
+```
+
+| Topic | Monostatic | Bistatic |
 | :--- | :--- | :--- |
-| **Consistent target** | Drive one simulator per base station from the *same* virtual target path | Whether each node sees geometry that agrees |
-| **Time error** | Add a known clock offset to one node | How quickly fusion degrades; for distance, 3.3 ns of one-way error = 1 m |
-| **Position error** | Enter a slightly wrong location or direction for one node | Sensitivity to installation mistakes |
-| **Lost node** | Switch off one node during tracking | Whether the track survives |
-| **Wrong node** | Make one node report a false target | Whether fusion rejects bad data |
-| **Crossing targets** | Let two target paths cross | Whether identities get swapped |
-| **Camera/LiDAR** | Replay recorded data in sync, or test outdoors | A radio simulator cannot create images or point clouds |
+| Measured distance | Base station to target | Total path: transmitter → target → receiver |
+| Possible target positions | A circle around the node | An ellipse around both nodes, so angle or a third node is needed |
+| 1 ns timing error | 15 cm distance error | 30 cm error in *total path* |
+| Clock | Shared inside one unit | Separate clocks: offset and drift must be tested |
+| Main strong unwanted signal | Self-interference | Direct path from the transmitter |
 
-Always report the **fusion gain** against the best single node (see [Section 7.5](#75-kpis-for-performance-and-efficiency)).
+**Worked example at 7 GHz:** the nodes are 500 m apart. The target is 400 m from the transmitter and 300 m from the receiver.
 
-### 8.7 Outdoor and Field Tests
+- **Simulator delay:** the echo travels 700 m and the direct path 500 m. The echo must arrive **667 ns after the direct path**.
+- **Signal levels:** the direct path loses about 103 dB and a small-drone echo about 175 dB (isotropic antennas, -12.8 dBsm). The echo is about **71 dB weaker**, so dynamic range is critical.
+- **Geometry loss:** the angle at the target is 90°. Range resolution at 200 MHz becomes 1.06 m instead of 0.75 m, and the largest Doppler shift at 50 m/s falls from 2.3 to 1.65 kHz.
+- **Clock error:** a frequency error of 0.01 ppm (70 Hz) looks like a target speed of about 2 m/s.
+
+**Test steps**
+
+1. Connect both nodes to one shared clock and test a single target. This is the best-case reference.
+2. Switch to each node's normal synchronization and repeat. The difference is the **cost of synchronization**.
+3. Add known time and frequency offsets, and check that the receiver corrects them using the direct path.
+4. Weaken, then block, the direct path. Check whether synchronization survives.
+5. Move the target towards the line between the nodes. Range and speed information disappears there, so record where detection fails.
+6. Swap the transmitter and receiver. The results should agree, apart from known hardware differences.
+
+[2601.15733](https://arxiv.org/abs/2601.15733) explains these problems, including using a fixed reference path for over-the-air synchronization. Its results are simulated, not measured. A target's bistatic RCS also differs from its monostatic RCS; [2407.13749](https://arxiv.org/abs/2407.13749) describes a facility built to measure it.
+
+### 8.8 Sensor Fusion OTA Tests
+
+Good results from each sensor do not guarantee a good fused result. Fusion OTA testing asks: **"Do all sensors describe the same target, at the same time, in the same place, and is the combined answer better?"**
+
+#### Test Setup
+
+Every sensor must be driven by **one common scenario**. Otherwise the test measures setup errors, not fusion.
+
+```mermaid
+flowchart TB
+    S["One scenario<br/>(target path = known truth)"] --> R1["Target simulator 1"]
+    S --> R2["Target simulator 2"]
+    S --> V["Camera / LiDAR scene<br/>(injected or replayed)"]
+    K["Common clock"] -.-> R1
+    K -.-> R2
+    K -.-> V
+    R1 <-->|over the air| B1["Base station 1"]
+    R2 <-->|over the air| B2["Base station 2"]
+    V --> F["Sensor fusion"]
+    B1 --> F
+    B2 --> F
+    F --> C["Compare fused track<br/>with truth and best single sensor"]
+    S --> C
+```
+
+For each base station, calculate delay, Doppler, angle, and echo strength from the same target position. Isolate the chambers or test zones so one simulator does not disturb the other node, unless that interference is part of the test.
+
+**Adding a camera or LiDAR:** a radio simulator cannot create images or point clouds. There are three options:
+
+| Option | How | Strength | Limit |
+| :--- | :--- | :--- | :--- |
+| **Inject data** | Feed synthetic or recorded data into the fusion software | Simple and repeatable | Skips the real camera/LiDAR hardware |
+| **Show a scene** | Camera views a screen synchronized with the simulator | Includes the real camera | Does not work for LiDAR; screen effects |
+| **Test outdoors** | All sensors observe a real target | Most realistic | Hard to repeat |
+
+The automotive industry already does this: [Altran and NI](https://www.ni.com/en/solutions/transportation/adas-and-autonomous-driving-testing/adas-and-autonomous-driving-validation/altran-and-ni-demonstrate-adas-hil-with-sensor-fusion.html) synchronized a radar object simulator with a 3D camera scene to validate fusion. No equivalent published test for an ISAC base station was found in this search.
+
+#### Step-by-Step Fusion Test
+
+1. **Test each sensor alone.** Record its error, detection rate, and false alarms.
+2. **Align time.** Give every sensor the same event and compare timestamps.
+3. **Align position.** Place one still target at several known points. All sensors should report the same place.
+4. **Fuse a single still target**, then a moving one.
+5. **Compare with theory.** For independent, unbiased errors, the best possible fused error is `1 / √(1/σ₁² + 1/σ₂²)`. *Example:* errors of 3 m and 6 m give about 2.7 m. A much worse result suggests bias or wrong weights; a better one suggests a test mistake.
+6. **Add several targets**, including close and crossing ones.
+7. **Add faults one at a time** (table below), then combine them.
+8. **Repeat with data traffic and realistic network delay.**
+
+#### Two Different Timing Errors
+
+These are often confused, but differ by about a million times:
+
+| Error | Typical Scale | Effect | Example |
+| :--- | :--- | :--- | :--- |
+| **Radio timing** between nodes | Nanoseconds | Wrong distance | 3.3 ns of one-way error = 1 m |
+| **Timestamp or report delay** | Milliseconds | Old position is fused with a new one | At 50 m/s, 20 ms = 1 m and 100 ms = 5 m |
+
+#### What to Test at Each Fusion Level
+
+| Level (see [Section 6.3](#63-where-fusion-happens)) | What Is Fused | Most Important OTA Check |
+| :--- | :--- | :--- |
+| **A / B:** signal or profile | Samples, delay/Doppler/angle profiles | Time and frequency alignment, plus phase alignment for coherent fusion; transport load |
+| **C:** points | Range, speed, angle, confidence | Matching points to the right target; position and direction calibration |
+| **D:** objects | Position, 3D velocity, confidence | Duplicate or conflicting objects; honest confidence values |
+
+Start with **Level C**, which matches the recommended simulation in [Section 7.3](#73-multi-node-and-sensor-fusion-algorithms).
+
+#### Fault Tests
+
+| Fault | How to Create It | What Good Fusion Does |
+| :--- | :--- | :--- |
+| **Clock offset** | Add a known offset to one node | Accuracy falls gradually, not suddenly |
+| **Late report** | Delay one sensor's messages | Uses the timestamp to correct, or ignores old data |
+| **Position error** | Enter a slightly wrong location or direction for one node | Detects the constant offset or gives the node less weight |
+| **Lost node** | Switch off one node during tracking | Keeps the track; error grows slowly |
+| **False target** | Make one node report a target that does not exist | Rejects it |
+| **Conflicting sensors** | Give radio and camera different target positions | Lowers confidence instead of averaging blindly |
+| **Weak sensor** | Reduce echo strength, or darken the camera image | Moves weight to the better sensor |
+| **Crossing targets** | Let two target paths cross | Keeps the correct identity for each target |
+
+#### Fusion KPIs
+
+| KPI | How to Measure | Example Limit |
+| :--- | :--- | :--- |
+| **Fusion gain** | `1 - RMSE_fused / RMSE_best_single_node` | Above 0 in normal conditions |
+| **Fused detection and false alarm** | Same runs as the single sensors | ≥ 95% and ≤ 5% |
+| **Coverage gain** | Extra area or time with a valid track | Compare with best single sensor |
+| **Track quality** | GOSPA, track loss, ID switches | Compare designs |
+| **Confidence honesty** | Share of true positions inside the reported 95% region | Near 95% |
+| **End-to-end latency** | Target event to fused output, mean and 99th percentile | Set by the application |
+| **Fault tolerance** | Error with one fault / error without | Compare designs |
+
+Always compare with the **best** single sensor, using the same runs. Definitions are in [Section 7.5](#75-kpis-for-performance-and-efficiency).
+
+#### Building an Outdoor Fusion Testbed
+
+[2506.00624](https://arxiv.org/abs/2506.00624) describes a multi-node testbed with synchronized ground and flying nodes and centimeter-level positioning, built from commercial software-defined radios. [2507.12010](https://arxiv.org/abs/2507.12010) provides a public dataset from synchronized ground nodes and up to four drones. That dataset lets you try multi-node fusion **before** building your own setup.
+
+### 8.9 Outdoor and Field Tests
 
 **Reference position:** put an RTK-GNSS receiver on the drone and log its time and position. As a rule of thumb, the reference should be about **10 times more accurate** than the limit you are testing. Align clocks and coordinate systems *before* the flight.
 
@@ -850,7 +991,7 @@ Always report the **fusion gain** against the best single node (see [Section 7.5
 | [2305.13924](https://arxiv.org/abs/2305.13924) | 5G base stations serving users | About 1 m accuracy; tracking beyond 1.4 km | Drone, car, and pedestrian tracked together |
 | [2512.14608](https://arxiv.org/abs/2512.14608) | 16.3 GHz radar as an ISAC stand-in + RF sensors, RTK reference | Fused error similar to radar alone (about 22 m), but better coverage | Fusion can improve **coverage** even when accuracy stays the same |
 
-### 8.8 Common Mistakes
+### 8.10 Common Mistakes
 
 | Mistake | Consequence | Prevention |
 | :--- | :--- | :--- |
@@ -860,15 +1001,21 @@ Always report the **fusion gain** against the best single node (see [Section 7.5
 | Removing offsets after the test | Accuracy looks better than it is | Report results before *and* after correction |
 | Tuning thresholds on the test data | Results do not repeat | Fix settings before the final test |
 | Testing sensing without data traffic | Resource conflicts appear in the field | Test both together |
+| Driving each sensor from a different scenario | Fusion looks bad, but the setup is wrong | Use one common target path and clock |
+| Comparing fusion with the average sensor | Fusion gain looks too high | Compare with the best single sensor |
 
-### 8.9 Quick Checklist
+### 8.11 Quick Checklist
 
 - [ ] Pass limits and number of repetitions agreed before testing
 - [ ] Chamber and simulator calibrated, with uncertainty recorded
+- [ ] EIRP, beam pointing, and beam pattern checked with the sensing signal
 - [ ] Empty-chamber false alarms measured
 - [ ] Distance, speed, angle, sensitivity, and resolution tested
 - [ ] Clutter, interference, and data traffic included
-- [ ] Fusion checked with time errors, position errors, and a lost node
+- [ ] Bistatic pairs tested with a shared clock *and* with normal synchronization
+- [ ] All sensors driven by one common scenario and clock
+- [ ] Fusion compared with the best single sensor
+- [ ] Fusion checked with time errors, position errors, late reports, and a lost node
 - [ ] Outdoor results compared with an independent reference
 - [ ] Same scenarios run in simulation, chamber, and field, and differences explained
 
