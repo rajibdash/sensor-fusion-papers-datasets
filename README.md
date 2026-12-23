@@ -447,17 +447,18 @@ This section compares the algorithms used in the papers above and suggests which
 
 **The goal:** a base station sends a radio signal, receives the echoes, and works out *where* an object (such as a drone) is and *how fast* it moves. Several base stations then combine their answers to get a better one.
 
-No single algorithm does all of this. It takes a chain of five steps, where each step uses the output of the one before:
+No single algorithm does all of this. It takes a chain of six steps, where each step uses the output of the one before:
 
 ```mermaid
 flowchart LR
     E["Received echoes"] --> A["1. Clutter suppression"]
     A --> B["2. 2D FFT"]
     B --> C["3. CFAR detection"]
-    C --> D["4. WLS fusion"]
+    C --> G["4. Angle estimation"]
+    G --> D["5. WLS fusion"]
     O["Detections from<br/>other base stations"] --> D
-    D --> F["5. EKF tracking"]
-    F --> G["Position, speed, path"]
+    D --> F["6. EKF tracking"]
+    F --> H["Position, speed, path"]
 ```
 
 #### Stage 1: Build this basic chain first
@@ -467,10 +468,32 @@ flowchart LR
 | **1. Clutter suppression** | Which echoes can I ignore? | Removes echoes from buildings, ground, and other static objects | The target stands out more clearly (higher SCNR) |
 | **2. 2D FFT** | How far away, and how fast? | Turns the echoes into a map of distance versus speed | Small distance and speed errors |
 | **3. CFAR detection** | Is this peak a real object or just noise? | Compares each point on the map with its surroundings and keeps the strong ones | Finds most targets (Pd) with few false alarms (Pfa) |
-| **4. WLS fusion** | What do all base stations say together? | Combines their detections and trusts the more accurate ones more | Smaller error than the best single base station |
-| **5. EKF tracking** | Where is it going? | Links detections over time into a smooth path and predicts the next position | Smooth path, few lost targets |
+| **4. Angle estimation** | In which direction? | Compares the signal across antennas, using an FFT on the detected points only | Small angle error |
+| **5. WLS fusion** | What do all base stations say together? | Combines their detections and trusts the more accurate ones more | Smaller error than the best single base station |
+| **6. EKF tracking** | Where is it going? | Links detections over time into a smooth path and predicts the next position | Smooth path, few lost targets |
 
 **Why start here?** These methods need no training data, are light enough to be realistic for L1, and are easy to debug. They also give you a **baseline**: a more advanced method is only worth using if it beats this chain.
+
+#### Why not simply use a 3D FFT?
+
+Distance alone only places the object somewhere on a sphere around the base station. The angle turns that into a position. Each extra FFT dimension adds one piece of information:
+
+| Method | Distance | Speed | Horizontal Angle | Vertical Angle |
+| :--- | :---: | :---: | :---: | :---: |
+| 2D FFT | Yes | Yes | No | No |
+| 3D FFT | Yes | Yes | Yes | No |
+| 4D FFT | Yes | Yes | Yes | Yes |
+
+A full 3D FFT calculates angles for **every** point on the map, although only a few contain targets. The chain above gets the same type of information more cheaply: run the 2D FFT on each antenna, add up the signal power across antennas, detect, and then calculate the angle **only where something was found**. In an example with 64 antennas, 4,096 subcarriers, and 256 symbols, the angle step is about 23% of the full 3D FFT's multiplications, and this approach avoids nearly all of it.
+
+| Situation | Best Choice |
+| :--- | :--- |
+| Normal case | 2D FFT, then angle FFT on detected points |
+| Very weak targets | Full 3D FFT **before** detection, because combining antennas coherently makes the target stronger |
+| Drones, where height matters | Add the vertical angle as well (4D information) |
+| Targets too close in angle for an FFT | MUSIC on the detected points |
+
+**FFT angles are coarse.** A 16-column array with half-wavelength spacing has a beam about 6° wide, or roughly 28 m across at 250 m. A strong target can be located more finely than this, but it shows why MUSIC and multi-station fusion are useful.
 
 #### Stage 2: Improve the weak spots
 
@@ -496,6 +519,7 @@ Camera and LiDAR transformers, bird's-eye-view fusion, and foundation models can
 | Algorithm | Complexity | Reported Evidence | Strengths | Limits | KPIs to Check | L1 Fit |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **2D FFT / periodogram** | `O(MN log N + MN log M)` per antenna or beam | Used for delay-Doppler in [BS-UE fusion](https://arxiv.org/abs/2509.12646), [camera-assisted ISAC](https://arxiv.org/abs/2605.22090), and cell-free baselines | Fast, parallel, robust | Resolution set by bandwidth and observation time; sidelobes | Range/velocity RMSE, resolution, sidelobe level | High |
+| **Angle FFT / 3D FFT** | Full 3D FFT adds `O(MNA log A)`; on detected points only, `O(A log A)` each | [SynthSoM](https://arxiv.org/abs/2501.07459) uses a 3D FFT with CFAR to create its radar point clouds | Simple and parallel; the full version also strengthens weak targets | Coarse angles with small arrays; the full version needs a large memory buffer | Angle RMSE, angle resolution, Pd for weak targets, memory | High |
 | **CFAR detection** | About linear in range-Doppler cells | [Chalmers survey](https://research.chalmers.se/publication/551083/file/551083_Fulltext.pdf): cell-averaging and ordered-statistics CFAR suit extended targets and clutter | Controls false alarms without training | Degrades when noise assumptions fail; several detections per extended target | Pd, Pfa, ROC curve | High |
 | **MUSIC (angle)** | About `O(A³)` plus grid search | Used for angle in [BS-UE fusion](https://arxiv.org/abs/2509.12646) | Resolves closely spaced targets | Biased with coherent multipath; needs the number of targets | Angle RMSE versus CRLB, resolution probability | Medium-High |
 | **2D-rootMUSIC clutter suppression [E]** | Avoids the 2D-MUSIC grid search | [2511.01599](https://arxiv.org/abs/2511.01599): lower bistatic velocity RMSE than background subtraction, with no clutter reference needed. *Ideal* background subtraction had better angle accuracy | Works from the live signal | Tested on static clutter, 12 × 12 antennas, 28 GHz | SCNR, angle/velocity/range RMSE | Medium-High |
@@ -548,6 +572,7 @@ The normalized success rate is the share of trials with position error below 10 
 | False alarm, Type 2 | Detections matching no target / all detections, averaged over drops | ≤ 5% | CFAR, association, fusion |
 | Position error (90th percentile) | Horizontal and vertical error after association | ≤ 10 m (5G UAV study) | Estimation, fusion, tracking |
 | Velocity error (90th percentile) | Error versus true velocity | ≤ 5 m/s (5G UAV study) | Doppler estimation, fusion |
+| Angle RMSE | Horizontal and vertical angle error after association | Compare methods | Angle FFT, MUSIC |
 | RMSE versus CRLB | Gap to the theoretical bound across SNR | As small as possible | FFT, MUSIC, learned estimators |
 | SCNR gain | Signal-to-clutter-plus-noise ratio, after minus before (dB) | Compare methods | Clutter suppression |
 | Track quality | OSPA/GOSPA, track loss, ID switches | Compare methods | Tracking |
@@ -600,7 +625,7 @@ Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol
 | :--- | :--- | :--- | :--- |
 | 1 | One node, one target, 2D FFT + CFAR | CRLB | Pd, Pfa, RMSE versus SNR |
 | 2 | TR 38.901 clutter and suppression filters | No suppression, ideal clutter removal | SCNR gain, Pd |
-| 3 | MUSIC / root-MUSIC for angle | FFT beamforming | Angle RMSE versus run time |
+| 3 | Angle FFT on detected points, then MUSIC / root-MUSIC | Full 3D FFT | Angle RMSE and weak-target Pd versus run time and memory |
 | 4 | 2 to 7 nodes with WLS fusion | Best single node, simple averaging | Fusion gain, fronthaul bits |
 | 5 | Timing, frequency, and node position errors | Ideal synchronization | Robustness |
 | 6 | EKF tracking with several moving targets | No tracking | Track quality |
@@ -630,7 +655,7 @@ cmWave sits inside the 7-24 GHz range often called **FR3** or the *upper mid-ban
 
 | Topic | Why cmWave Is Different | Suggested Approach | KPIs to Check |
 | :--- | :--- | :--- | :--- |
-| **Angle estimation** | 128-512 digital channels: full MUSIC eigendecomposition scales as `O(A³)`, so 512 channels cost about 512x more than 64 | FFT beamforming first, then MUSIC in a small beamspace or subarray | Angle RMSE versus run time and memory |
+| **Angle estimation** | 128-512 digital channels: full MUSIC eigendecomposition scales as `O(A³)`, so 512 channels cost about 512x more than 64 | Angle FFT on detected points first, then MUSIC in a small beamspace or subarray; avoid a full 3D/4D FFT unless weak targets need it | Angle RMSE versus run time and memory |
 | **Near field** | The far-field boundary `2D²/λ` is about 37, 62, and 93 m for the three arrays above, so nearby targets see curved wavefronts | Joint angle-distance estimation for close targets; [2603.27726](https://arxiv.org/abs/2603.27726) proposes a reduced-size compressed-sensing dictionary and regions where simpler MUSIC models still work | Position RMSE versus distance, dictionary size |
 | **Beam squint** | Wide bandwidth and large arrays shift the beam across frequency; see the [FR3 ISAC overview](https://arxiv.org/abs/2605.18120) | Per-subband beamforming or digital compensation | Angle bias across the band |
 | **Fast targets** | Shorter wavelength than 3.5 GHz halves the velocity limit | Denser sensing symbols, or Doppler ambiguity resolution | Velocity RMSE, ambiguity rate |
@@ -647,7 +672,7 @@ cmWave sits inside the 7-24 GHz range often called **FR3** or the *upper mid-ban
 | [2411.12888](https://arxiv.org/abs/2411.12888) | Indoor measurements at 6.5 and 8.75 GHz, MUSIC delay refinement | The target added distinguishable paths at 6.5 GHz; 8.75 GHz saw more blockage | Bands behave differently even when close together |
 | [2510.00257](https://arxiv.org/abs/2510.00257) | cmWave channel sounder with 400 MHz bandwidth | 2.5 ns delay resolution; full 360° scan in under 0.9 ms | A route to real validation data |
 
-**Recommendation:** keep the same baseline chain (clutter suppression → 2D FFT → CFAR → WLS → EKF) and use **7 GHz as the main 6G case**, with 3.5 GHz as the 5G baseline and 28 GHz for comparison. Add beamspace angle estimation first, then near-field and multiband fusion as separate studies.
+**Recommendation:** keep the same baseline chain (clutter suppression → 2D FFT → CFAR → angle FFT → WLS → EKF) and use **7 GHz as the main 6G case**, with 3.5 GHz as the 5G baseline and 28 GHz for comparison. Add beamspace MUSIC first, then near-field and multiband fusion as separate studies.
 
 **Data gap:** the public multimodal results above mostly use 60 GHz data, so do not assume AI models trained on them will transfer to cmWave. TR 38.901 clause 7.9 simulations are the practical starting point.
 
