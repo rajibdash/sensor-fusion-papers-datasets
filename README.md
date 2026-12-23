@@ -1,6 +1,13 @@
-# sensor-fusion-papers-datasets
+<h1 align="center">Sensor Fusion in Integrated Sensing and Communication (ISAC): Research Papers &amp; Datasets</h1>
 
-# Sensor Fusion in Integrated Sensing and Communication (ISAC): Research Papers & Datasets
+<p align="center">
+  <a href="https://github.com/rajibdash/sensor-fusion-papers-datasets/blob/main/LICENSE"><img src="https://img.shields.io/github/license/rajibdash/sensor-fusion-papers-datasets" alt="License"></a>
+  <a href="https://github.com/rajibdash/sensor-fusion-papers-datasets/commits/main"><img src="https://img.shields.io/github/last-commit/rajibdash/sensor-fusion-papers-datasets" alt="Last commit"></a>
+  <a href="https://github.com/rajibdash/sensor-fusion-papers-datasets/stargazers"><img src="https://img.shields.io/github/stars/rajibdash/sensor-fusion-papers-datasets" alt="GitHub stars"></a>
+  <a href="#1-open-source-datasets-for-isac--sensor-fusion"><img src="https://img.shields.io/badge/Datasets-ISAC-blue" alt="Datasets"></a>
+  <a href="#5-aiml-perspectives-for-isac--sensor-fusion"><img src="https://img.shields.io/badge/AI%2FML-Fusion-purple" alt="AI/ML"></a>
+  <a href="#6-3gpp-isac-specifications-a-sensor-fusion-guide"><img src="https://img.shields.io/badge/3GPP-ISAC%20Specs-orange" alt="3GPP specifications"></a>
+</p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
 cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, and foundational standardization documents for 6G ISAC environments.
