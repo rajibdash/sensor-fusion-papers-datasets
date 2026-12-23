@@ -648,8 +648,9 @@ Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol
 | 5 | 2 to 7 nodes with WLS fusion | Best single node, simple averaging | Fusion gain, fronthaul bits |
 | 6 | Timing, frequency, and node position errors | Ideal synchronization | Robustness |
 | 7 | EKF tracking with several moving targets | No tracking | Track quality |
-| 8 | One AI block (clutter **or** compression) | Best classical method from steps 3-5 | Accuracy gain per GFLOP; unseen scenarios |
-| 9 | Repeat steps 1-7 at 7 GHz with a large array | 3.5 GHz and 28 GHz results | Angle RMSE versus run time, near-field error, fronthaul bits |
+| 8 | **Security attacks:** false node reports, slow drift, shared clock error, false target | Step 7 without attacks; simple average versus outlier check | Attack success rate, time to detect, largest hidden error, real targets rejected |
+| 9 | One AI block (clutter **or** compression) | Best classical method from steps 3-5 | Accuracy gain per GFLOP; unseen scenarios |
+| 10 | Repeat steps 1-8 at 7 GHz with a large array | 3.5 GHz and 28 GHz results | Angle RMSE versus run time, near-field error, fronthaul bits |
 
 **How to add the TDD pattern (step 2)**
 
@@ -667,6 +668,19 @@ With the parameters above, 206 of the 256 sensing symbols remain. The results to
 | Loss of signal gain | About 1 dB | About 1 dB | About 1 dB | About 1 dB |
 
 If your simulation does not show these ghosts, check the symbol numbering first. **Keep the TDD pattern on for all later steps.** It matters most in step 3, because strong still objects create ghosts that look like moving targets. In step 5, also try *different* patterns per node and check whether fusion rejects the ghosts. For more tests, see [Section 8.10](#810-waveform-and-tddfdd-pattern-tests).
+
+**How to add the security attacks (step 8)**
+
+Use 5 nodes, and add one attack at a time:
+
+1. **One bad node:** shift its reported position by 10 m, then 50 m.
+2. **Slow drift:** let the shift grow slowly, for example by 0.5 m per second. Record how large it gets before an alarm.
+3. **Shared error:** shift *all* nodes by the same amount, as a false common time or position source could.
+4. **False target:** add an echo that moves smoothly at one node only, then consistent echoes at two nodes.
+
+Run each attack with a simple average (or equal-weight WLS) and with an outlier check, and always include runs **without** an attack to count false alarms.
+
+**Quick check:** with 5 nodes and 3 m error per axis, one node wrong by 50 m should give an RMS position error of about 10 m with a simple average and about 2 m with an outlier check. This applies to single position reports, before tracking. If all nodes are shifted together, the outlier check should *not* help. If it does, the shared error was not added correctly. For the full list of tests and defenses, see [Section 8.12](#812-sensor-fusion-security-tests).
 
 **For trustworthy results:** use the same channel drops for every algorithm, report confidence intervals, include drops without targets, and test AI models on scenarios not used in training.
 
