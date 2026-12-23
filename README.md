@@ -12,6 +12,26 @@
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
 cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, fusion server design and testing, and foundational standardization documents for 6G ISAC environments.
 
+## Start Here
+
+**The idea in one minute:** ISAC lets a mobile network *sense* objects, such as drones, with the same radio signals it uses for communication. **Sensor fusion** combines several base stations, and optionally cameras or LiDAR, into one more reliable result.
+
+**Choose your goal:**
+
+| I Want To... | Read |
+| :--- | :--- |
+| Find datasets or papers | [Sections 1-5](#1-open-source-datasets-for-isac--sensor-fusion) |
+| Understand what 3GPP defines | [Section 6](#6-3gpp-isac-specifications-a-sensor-fusion-guide) |
+| **Build a simulation** | [7.1](#71-which-algorithms-to-simulate-first) → [7.6](#76-suggested-simulation-plan) → [Section 9](#9-practical-sensor-fusion-design) |
+| Test real equipment | [Section 8](#8-ota-testing-guide-for-isac), starting with [8.1](#81-the-basic-idea) and [8.2](#82-four-test-stages) |
+| Know what sensing costs the network | [Section 10](#10-sensing-and-communication-together) |
+| Design or test a fusion server | [Section 11](#11-the-sensor-fusion-server) |
+| Check security | [8.12](#812-sensor-fusion-security-tests) |
+
+**New to the topic?** Read [6.2](#62-what-can-be-fused), [6.3](#63-where-fusion-happens), and [7.1](#71-which-algorithms-to-simulate-first) first.
+
+**How far to trust the content:** linked papers and 3GPP documents are the sources. Text marked as an *example*, *engineering guidance*, or *calculated for this guide* is a starting point, not a standard. Several 3GPP documents are still drafts, so check the latest version before you rely on them.
+
 ## Table of Contents
 
 - [1. Open-Source Datasets for ISAC & Sensor Fusion](#1-open-source-datasets-for-isac--sensor-fusion)
