@@ -1,5 +1,7 @@
 <h1 align="center">Sensor Fusion in Integrated Sensing and Communication (ISAC): Research Papers &amp; Datasets</h1>
 
+<p align="center"><strong>Author:</strong> Rajib Dash</p>
+
 <p align="center">
   <a href="https://github.com/rajibdash/sensor-fusion-papers-datasets/blob/main/LICENSE"><img src="https://img.shields.io/github/license/rajibdash/sensor-fusion-papers-datasets" alt="License"></a>
   <a href="https://github.com/rajibdash/sensor-fusion-papers-datasets/commits/main"><img src="https://img.shields.io/github/last-commit/rajibdash/sensor-fusion-papers-datasets" alt="Last commit"></a>
@@ -2339,6 +2341,6 @@ ISAC gives mobile networks a new ability: to **sense** the world as well as conn
 
 **AI assistance.** Parts of this document, including text, calculations, and summaries, were prepared with the help of an AI tool.
 
-**No warranty.** The content is provided "as is", without warranty of any kind. The authors are not liable for any loss or damage resulting from its use.
+**No warranty.** The content is provided "as is", without warranty of any kind. The author is not liable for any loss or damage resulting from its use.
 
 **Corrections are welcome.** If you find an error or an outdated link, please open an issue in this repository.
