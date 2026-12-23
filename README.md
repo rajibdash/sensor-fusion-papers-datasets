@@ -641,13 +641,31 @@ Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol
 | Step | Add | Compare Against | Decide Using |
 | :--- | :--- | :--- | :--- |
 | 1 | One node, one target, 2D FFT + CFAR | CRLB | Pd, Pfa, RMSE versus SNR |
-| 2 | TR 38.901 clutter and suppression filters | No suppression, ideal clutter removal | SCNR gain, Pd |
-| 3 | Angle FFT on detected points, then MUSIC / root-MUSIC | Full 3D FFT | Angle RMSE and weak-target Pd versus run time and memory |
-| 4 | 2 to 7 nodes with WLS fusion | Best single node, simple averaging | Fusion gain, fronthaul bits |
-| 5 | Timing, frequency, and node position errors | Ideal synchronization | Robustness |
-| 6 | EKF tracking with several moving targets | No tracking | Track quality |
-| 7 | One AI block (clutter **or** compression) | Best classical method from steps 2-4 | Accuracy gain per GFLOP; unseen scenarios |
-| 8 | Repeat steps 1-6 at 7 GHz with a large array | 3.5 GHz and 28 GHz results | Angle RMSE versus run time, near-field error, fronthaul bits |
+| 2 | **TDD pattern (DDDSU):** remove the sensing symbols that fall in uplink or guard periods | Step 1 without gaps | Ghost level and spacing, Pd, Pfa, speed error |
+| 3 | TR 38.901 clutter and suppression filters | No suppression, ideal clutter removal | SCNR gain, Pd |
+| 4 | Angle FFT on detected points, then MUSIC / root-MUSIC | Full 3D FFT | Angle RMSE and weak-target Pd versus run time and memory |
+| 5 | 2 to 7 nodes with WLS fusion | Best single node, simple averaging | Fusion gain, fronthaul bits |
+| 6 | Timing, frequency, and node position errors | Ideal synchronization | Robustness |
+| 7 | EKF tracking with several moving targets | No tracking | Track quality |
+| 8 | One AI block (clutter **or** compression) | Best classical method from steps 3-5 | Accuracy gain per GFLOP; unseen scenarios |
+| 9 | Repeat steps 1-7 at 7 GHz with a large array | 3.5 GHz and 28 GHz results | Angle RMSE versus run time, near-field error, fronthaul bits |
+
+**How to add the TDD pattern (step 2)**
+
+1. Number the OFDM symbols. DDDSU repeats every 5 slots = **70 symbols**.
+2. Keep a sensing symbol only if it falls in the **first 52** symbols of each repeat (3 downlink slots + 6 downlink symbols in the special slot; this split is an assumption, so change it to match your network).
+3. Set the removed symbols to **zero**, then run the same Doppler FFT. Do not close the gaps by joining the remaining symbols, because that gives wrong speeds.
+
+With the parameters above, 206 of the 256 sensing symbols remain. The results to expect, without a window or noise, are:
+
+| Result | 3.5 GHz | 7 GHz | 15 GHz | 28 GHz |
+| :--- | :--- | :--- | :--- | :--- |
+| Pattern repeats every | 2.5 ms | 2.5 ms | 1.25 ms | 0.625 ms |
+| Ghost spacing | 17.1 m/s | 8.6 m/s | 8.0 m/s | 8.6 m/s |
+| Strongest ghost vs. real target | About -12 dB | About -12 dB | About -12 dB | About -12 dB |
+| Loss of signal gain | About 1 dB | About 1 dB | About 1 dB | About 1 dB |
+
+If your simulation does not show these ghosts, check the symbol numbering first. **Keep the TDD pattern on for all later steps.** It matters most in step 3, because strong still objects create ghosts that look like moving targets. In step 5, also try *different* patterns per node and check whether fusion rejects the ghosts. For more tests, see [Section 8.10](#810-waveform-and-tddfdd-pattern-tests).
 
 **For trustworthy results:** use the same channel drops for every algorithm, report confidence intervals, include drops without targets, and test AI models on scenarios not used in training.
 
