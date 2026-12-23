@@ -12,6 +12,27 @@
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
 cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, and foundational standardization documents for 6G ISAC environments.
 
+## Table of Contents
+
+- [1. Open-Source Datasets for ISAC & Sensor Fusion](#1-open-source-datasets-for-isac--sensor-fusion)
+- [2. Research Papers: Multimodal ISAC (RF + Vision / LiDAR)](#2-research-papers-multimodal-isac-rf--vision--lidar)
+- [3. Research Papers: Multi-Node & Cooperative RF Fusion](#3-research-papers-multi-node--cooperative-rf-fusion)
+- [4. Foundational Surveys & Standardization Reports](#4-foundational-surveys--standardization-reports)
+- [5. AI/ML Perspectives for ISAC & Sensor Fusion](#5-aiml-perspectives-for-isac--sensor-fusion)
+  - [5.1 AI/ML Surveys & Overviews](#51-aiml-surveys--overviews)
+  - [5.2 Foundation Models & Self-Supervised Learning](#52-foundation-models--self-supervised-learning)
+  - [5.3 Learning-Based Cooperative Sensing & Fusion](#53-learning-based-cooperative-sensing--fusion)
+  - [5.4 Edge Intelligence & Federated Learning](#54-edge-intelligence--federated-learning)
+- [6. 3GPP ISAC Specifications: A Sensor Fusion Guide](#6-3gpp-isac-specifications-a-sensor-fusion-guide)
+  - [6.1 Specification Map](#61-specification-map)
+  - [6.2 What Can Be Fused](#62-what-can-be-fused)
+  - [6.3 Where Fusion Happens](#63-where-fusion-happens)
+  - [6.4 Fusion Methodology and Algorithms](#64-fusion-methodology-and-algorithms)
+  - [6.5 Performance Targets for Evaluating Fusion](#65-performance-targets-for-evaluating-fusion)
+  - [6.6 Simulating Fusion: The ISAC Channel Model](#66-simulating-fusion-the-isac-channel-model)
+  - [6.7 Security and Trust](#67-security-and-trust)
+  - [6.8 What Comes Next: 6G](#68-what-comes-next-6g)
+
 ---
 
 ## 1. Open-Source Datasets for ISAC & Sensor Fusion
