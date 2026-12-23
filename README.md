@@ -39,7 +39,8 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [7.4 Sensing-Assisted Beam Management](#74-sensing-assisted-beam-management)
   - [7.5 KPIs for Performance and Efficiency](#75-kpis-for-performance-and-efficiency)
   - [7.6 Suggested Simulation Plan](#76-suggested-simulation-plan)
-  - [7.7 Algorithms Covered in Each Paper](#77-algorithms-covered-in-each-paper)
+  - [7.7 cmWave (7-15 GHz) Considerations](#77-cmwave-7-15-ghz-considerations)
+  - [7.8 Algorithms Covered in Each Paper](#78-algorithms-covered-in-each-paper)
 
 ---
 
@@ -546,18 +547,20 @@ Numeric targets follow TR 38.765 (see [Section 6.5](#65-performance-targets-for-
 
 **Example starting parameters** (calculated for monostatic sensing; adjust to your scenario)
 
-| Parameter | FR1 | FR2 |
-| :--- | :--- | :--- |
-| Carrier / subcarrier spacing | 3.5 GHz / 30 kHz | 28 GHz / 120 kHz |
-| Occupied bandwidth | 98.3 MHz (273 PRBs) | 380.2 MHz (264 PRBs) |
-| Range resolution `c / 2B` | 1.53 m | 0.39 m |
-| Sensing symbols | 256, one every 0.25 ms | 256, one every 62.5 µs |
-| Observation time | 64 ms | 16 ms |
-| Velocity resolution | 0.67 m/s | 0.33 m/s |
-| Unambiguous velocity | ±85.7 m/s | ±42.9 m/s |
-| Range covered by the normal cyclic prefix | About 350 m | About 88 m |
+| Parameter | FR1 (5G baseline) | cmWave 7 GHz (main 6G case) | cmWave 15 GHz | FR2 |
+| :--- | :--- | :--- | :--- | :--- |
+| Carrier / subcarrier spacing | 3.5 GHz / 30 kHz | 7 GHz / 30 kHz | 15 GHz / 60 kHz (assumed) | 28 GHz / 120 kHz |
+| Bandwidth | 98.3 MHz (273 PRBs) | 200 or 400 MHz | 400 MHz | 380.2 MHz (264 PRBs) |
+| Range resolution `c / 2B` | 1.53 m | 0.75 m or 0.37 m | 0.37 m | 0.39 m |
+| Sensing symbols | 256, one every 0.25 ms | 256, one every 0.25 ms | 256, one every 0.125 ms | 256, one every 62.5 µs |
+| Observation time | 64 ms | 64 ms | 32 ms | 16 ms |
+| Velocity resolution | 0.67 m/s | 0.33 m/s | 0.31 m/s | 0.33 m/s |
+| Unambiguous velocity | ±85.7 m/s | ±42.8 m/s | ±40.0 m/s | ±42.9 m/s |
+| Range covered by the normal cyclic prefix | About 350 m | About 350 m | About 175 m | About 88 m |
 
-Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol interference, and a drone at 180 km/h (50 m/s) exceeds the FR2 velocity limit above unless sensing symbols are sent more often.
+The 7 and 15 GHz columns use the full nominal bandwidth, so guard bands will slightly reduce resolution.
+
+Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol interference, and a drone at 180 km/h (50 m/s) exceeds the 7, 15, and 28 GHz velocity limits above. To cover ±50 m/s, send a sensing symbol at least every 214 µs at 7 GHz, 100 µs at 15 GHz, or 53 µs at 28 GHz.
 
 **Step-by-step experiments**
 
@@ -570,10 +573,55 @@ Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol
 | 5 | Timing, frequency, and node position errors | Ideal synchronization | Robustness |
 | 6 | EKF tracking with several moving targets | No tracking | Track quality |
 | 7 | One AI block (clutter **or** compression) | Best classical method from steps 2-4 | Accuracy gain per GFLOP; unseen scenarios |
+| 8 | Repeat steps 1-6 at 7 GHz with a large array | 3.5 GHz and 28 GHz results | Angle RMSE versus run time, near-field error, fronthaul bits |
 
 **For trustworthy results:** use the same channel drops for every algorithm, report confidence intervals, include drops without targets, and test AI models on scenarios not used in training.
 
-### 7.7 Algorithms Covered in Each Paper
+### 7.7 cmWave (7-15 GHz) Considerations
+
+cmWave sits inside the 7-24 GHz range often called **FR3** or the *upper mid-band*. Most papers in this guide use other bands, so cmWave needs separate attention. It is a strong 6G sensing candidate: at 400 MHz, 7 GHz matches the range resolution of FR2 while keeping about four times the range inside the cyclic prefix.
+
+**3GPP status:** the 5G NR sensing study (TR 38.765) uses about 4 GHz, with 30 GHz optional. The 6G studies add cmWave: [TR 38.914](https://www.3gpp.org/dynareport/38914.htm) lists deployments around 7 and 15 GHz, and the draft [TR 38.760-1](https://www.3gpp.org/dynareport/38760-1.htm) includes around 7 GHz in its sensing evaluations.
+
+**3GPP settings for 7 GHz UAV sensing** (draft TR 38.760-1 V1.0.0, Table A.8-3, urban macro)
+
+| Parameter | Value |
+| :--- | :--- |
+| Waveform / subcarrier spacing | CP-OFDM as starting point / 30 kHz, normal cyclic prefix |
+| Bandwidth | 200 or 400 MHz (UE transmission up to 200 MHz) |
+| Layout | 500 m inter-site distance, 7 sites x 3 sectors, 25 m base station height |
+| Base station power | 46 dBm per 20 MHz, scaling with bandwidth up to 56 dBm |
+| Base station noise figure | 5 dB |
+| Antenna options | 768 elements / 128 TXRUs, 1024 / 256, or 2048 / 512 |
+
+**What changes for the algorithms**
+
+| Topic | Why cmWave Is Different | Suggested Approach | KPIs to Check |
+| :--- | :--- | :--- | :--- |
+| **Angle estimation** | 128-512 digital channels: full MUSIC eigendecomposition scales as `O(A³)`, so 512 channels cost about 512x more than 64 | FFT beamforming first, then MUSIC in a small beamspace or subarray | Angle RMSE versus run time and memory |
+| **Near field** | The far-field boundary `2D²/λ` is about 37, 62, and 93 m for the three arrays above, so nearby targets see curved wavefronts | Joint angle-distance estimation for close targets; [2603.27726](https://arxiv.org/abs/2603.27726) proposes a reduced-size compressed-sensing dictionary and regions where simpler MUSIC models still work | Position RMSE versus distance, dictionary size |
+| **Beam squint** | Wide bandwidth and large arrays shift the beam across frequency; see the [FR3 ISAC overview](https://arxiv.org/abs/2605.18120) | Per-subband beamforming or digital compensation | Angle bias across the band |
+| **Fast targets** | Shorter wavelength than 3.5 GHz halves the velocity limit | Denser sensing symbols, or Doppler ambiguity resolution | Velocity RMSE, ambiguity rate |
+| **Multiband fusion** | FR3 spectrum is fragmented, and target reflections change with frequency | Compare coherent and non-coherent fusion across bands | Range RMSE, ghost target rate, phase coherence |
+| **Data load** | More antennas and bandwidth raise fronthaul load | Reduce to beamspace, or send Level C detections | Bits per node per update |
+
+**cmWave evidence for fusion**
+
+| Paper | Method | Reported Result | Lesson |
+| :--- | :--- | :--- | :--- |
+| [2510.03055](https://arxiv.org/abs/2510.03055) | Compressed sensing with ADMM across 7 and 10 GHz | Delay RMSE 34% and 41% lower than using 7 or 10 GHz alone (simulation, one power level) | **Band fusion** can help, not only node fusion |
+| [2510.03787](https://arxiv.org/abs/2510.03787) | Coherent multiband sensing | Measured how target reflections vary with frequency; proposes an algorithm to reduce artifacts from band gaps | Check phase coherence before fusing bands coherently |
+| [2607.10549](https://arxiv.org/abs/2607.10549) | SCOPE: multistatic, multiband localization without cross-band phase coherence | Sub-meter error with 90% probability at -5 dB SNR (simulation) | A robust alternative when coherence is weak; moving targets are future work |
+| [2411.12888](https://arxiv.org/abs/2411.12888) | Indoor measurements at 6.5 and 8.75 GHz, MUSIC delay refinement | The target added distinguishable paths at 6.5 GHz; 8.75 GHz saw more blockage | Bands behave differently even when close together |
+| [2510.00257](https://arxiv.org/abs/2510.00257) | cmWave channel sounder with 400 MHz bandwidth | 2.5 ns delay resolution; full 360° scan in under 0.9 ms | A route to real validation data |
+
+**Recommendation:** keep the same baseline chain (2D FFT → clutter suppression → CFAR → WLS → EKF) and use **7 GHz as the main 6G case**, with 3.5 GHz as the 5G baseline and 28 GHz for comparison. Add beamspace angle estimation first, then near-field and multiband fusion as separate studies.
+
+**Data gap:** the public multimodal results above mostly use 60 GHz data, so do not assume AI models trained on them will transfer to cmWave. TR 38.901 clause 7.9 simulations are the practical starting point.
+
+<sub>Far-field distances, velocity limits, and scaling factors are calculated for this guide. The algorithm suggestions are engineering judgment, not 3GPP requirements.</sub>
+
+### 7.8 Algorithms Covered in Each Paper
 
 | Topic | Paper | Main Algorithms |
 | :--- | :--- | :--- |
@@ -596,5 +644,6 @@ Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol
 | AI/ML surveys | [2509.06968](https://arxiv.org/abs/2509.06968), [Chalmers](https://research.chalmers.se/publication/551083/file/551083_Fulltext.pdf), [2208.02157](https://arxiv.org/abs/2208.02157), [2306.14143](https://arxiv.org/abs/2306.14143) | CNN, LSTM, autoencoders, reinforcement learning, deep unfolding, EKF |
 | ISAC surveys | [2504.06830](https://arxiv.org/abs/2504.06830), [2611.01521](https://arxiv.org/abs/2611.01521) | 2D FFT, MUSIC, compressed sensing, Kalman filtering, AI for joint sensing, communication, and computation |
 | Added for L1 | [2511.01599](https://arxiv.org/abs/2511.01599) **[E]**, [2601.05032](https://arxiv.org/abs/2601.05032) **[E]**, [2610.40586](https://arxiv.org/abs/2610.40586), [2507.20942](https://arxiv.org/abs/2507.20942) | Clutter suppression, interference cancellation |
+| Added for cmWave | [2510.03055](https://arxiv.org/abs/2510.03055), [2510.03787](https://arxiv.org/abs/2510.03787), [2607.10549](https://arxiv.org/abs/2607.10549), [2603.27726](https://arxiv.org/abs/2603.27726), [2411.12888](https://arxiv.org/abs/2411.12888), [2605.18120](https://arxiv.org/abs/2605.18120), [2510.00257](https://arxiv.org/abs/2510.00257) | ADMM compressed sensing, multiband aggregation, SCOPE localization, near-field MUSIC, channel measurement |
 
 **Not assessed:** three papers in Sections 2 and 3 (environment reconstruction, the 6G cooperative sensing field trial, and multi-base localization fusion) were not reviewed because an arXiv full text was not found by title search.
