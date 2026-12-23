@@ -10,7 +10,7 @@
 </p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, and foundational standardization documents for 6G ISAC environments.
 
 ## Table of Contents
 
@@ -41,6 +41,16 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [7.6 Suggested Simulation Plan](#76-suggested-simulation-plan)
   - [7.7 cmWave (7-15 GHz) Considerations](#77-cmwave-7-15-ghz-considerations)
   - [7.8 Algorithms Covered in Each Paper](#78-algorithms-covered-in-each-paper)
+- [8. OTA Testing Guide for ISAC](#8-ota-testing-guide-for-isac)
+  - [8.1 The Basic Idea](#81-the-basic-idea)
+  - [8.2 Four Test Stages](#82-four-test-stages)
+  - [8.3 Choosing a Chamber Method](#83-choosing-a-chamber-method)
+  - [8.4 Step-by-Step Chamber Test](#84-step-by-step-chamber-test)
+  - [8.5 What to Measure](#85-what-to-measure)
+  - [8.6 Testing Sensor Fusion Over the Air](#86-testing-sensor-fusion-over-the-air)
+  - [8.7 Outdoor and Field Tests](#87-outdoor-and-field-tests)
+  - [8.8 Common Mistakes](#88-common-mistakes)
+  - [8.9 Quick Checklist](#89-quick-checklist)
 
 ---
 
@@ -338,14 +348,16 @@ The SenF may be split into control (SenF-C) and processing (SenF-P) parts, with 
 
 TR 38.765 defines four measurement levels. The level decides how much processing the gNB does and what is left for the SenF to fuse:
 
-| Level | What the gNB Reports | Fusion Type* | Work Left for the SenF | Reporting Load | Study Outcome |
+| Level | What the gNB Reports | Fusion Type* | Work Left for the SenF | Reporting Load | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **A** | Raw channel samples (amplitude and phase) | Signal-level | Almost all processing | Highest | Not supported |
 | **B** | Delay, Doppler, and/or angle profiles | Signal/feature-level | Point/path extraction, clustering, cross-gNB fusion, detection, tracking | Tens of Mb to hundreds of Gb per TRP | Evaluated |
-| **C** | Detected paths or points: range, velocity, angle or position, power, confidence | Point/feature-level | Clustering, cross-gNB fusion, detection, tracking | Several Kb to tens of Kb per TRP | **Agreed for specification** in a potential normative phase |
-| **D** | Detected objects: position, 3D velocity, confidence | Object/decision-level | Object-level aggregation, inter-gNB detection and tracking | A few Kb per gNB | Depends on resolving possible privacy and security issues |
+| **C** | Detected paths or points: range, velocity, angle or position, power, confidence | Point/feature-level | Clustering, cross-gNB fusion, detection, tracking | Several Kb to tens of Kb per TRP | **Being specified**: per-point reports (options C4 or C5) |
+| **D** | Detected objects: position, 3D velocity, confidence | Object/decision-level | Object-level aggregation, inter-gNB detection and tracking | A few Kb per gNB | **Being specified**: options D1-D4 in one common structure |
 
 <sub>*The fusion type names are this guide's mapping to common sensor fusion terms, not 3GPP wording. Reporting load is per measurement payload. TRP = transmission/reception point.</sub>
+
+**Status update (December 2026):** the TR 38.765 study agreed Level C and left Level D open, pending privacy and security review. Since then, a [draft NR ISAC status report](https://www.3gpp.org/FTP/tsg_ran/WG3_Iu/TSGR3_134/Inbox/Drafts/SR%20for%20ISAC/draft%20RP-26XXXX_SR%20for%20NR_ISAC%20CTC%20v1_QC_Eri.docx) records RAN3 agreements to support both Level C and Level D in Release 20. The protocol specification (TS 38.483) is still a draft, so details may change.
 
 ### 6.4 Fusion Methodology and Algorithms
 
@@ -704,3 +716,162 @@ cmWave sits inside the 7-24 GHz range often called **FR3** or the *upper mid-ban
 | Added for cmWave | [2510.03055](https://arxiv.org/abs/2510.03055), [2510.03787](https://arxiv.org/abs/2510.03787), [2607.10549](https://arxiv.org/abs/2607.10549), [2603.27726](https://arxiv.org/abs/2603.27726), [2411.12888](https://arxiv.org/abs/2411.12888), [2605.18120](https://arxiv.org/abs/2605.18120), [2510.00257](https://arxiv.org/abs/2510.00257) | ADMM compressed sensing, multiband aggregation, SCOPE localization, near-field MUSIC, channel measurement |
 
 **Not assessed:** three papers in Sections 2 and 3 (environment reconstruction, the 6G cooperative sensing field trial, and multi-base localization fusion) were not reviewed because an arXiv full text was not found by title search.
+
+---
+
+## 8. OTA Testing Guide for ISAC
+
+Simulation (Section 7) shows whether an algorithm works in theory. **Over-the-air (OTA) testing** shows whether the real product works: antennas, radio hardware, calibration, and software together. Nothing is connected by cable to the antenna; the signal travels through the air, as it does in the field.
+
+**Status, checked December 2026:** no 3GPP conformance test for sensing was found. The base station specifications [TS 38.104](https://www.3gpp.org/dynareport/38104.htm) (V20.1.0) and [TS 38.141-2](https://www.3gpp.org/dynareport/38141-2.htm) (V20.1.0) do not mention sensing, and a draft December 2026 status report for the NR ISAC work item lists no performance or testing part. **This section is therefore a practical guide, not a standard.** Test limits marked *example* are suggestions to adapt.
+
+### 8.1 The Basic Idea
+
+A communication test asks, "Was the data received correctly?" A sensing test asks, "Did the base station report the *right object* in the *right place*?" That requires a target with a **known true answer**.
+
+In a lab, a **radar target simulator (RTS)** plays the target. It receives the base station's signal, changes it as a real object would, and sends it back:
+
+```mermaid
+flowchart LR
+    B["ISAC base station<br/>(device under test)"] -->|sensing signal| R["Radar target simulator"]
+    R -->|"artificial echo"| B
+    B -->|"reported target"| C["Compare"]
+    T["Known true values"] --> R
+    T --> C
+    C --> P["Pass / fail and KPIs"]
+```
+
+| To Imitate | The Simulator Changes | Example at 7 GHz |
+| :--- | :--- | :--- |
+| Distance | Delay | 500 m = 3.34 µs round trip |
+| Speed | Frequency (Doppler shift) | 50 m/s towards the base station = 2.3 kHz |
+| Size (radar cross-section, RCS) | Signal strength | Small drone = -12.8 dBsm on average (TR 38.901) |
+| Direction | Which antenna or probe the echo comes from | 10° left of center |
+
+### 8.2 Four Test Stages
+
+Move to the next stage only when the current one passes. Problems get harder and more expensive to find at each stage.
+
+| Stage | Setup | What It Proves | What It Cannot Show |
+| :--- | :--- | :--- | :--- |
+| **1. Conducted** (cable) | Base station antenna ports → phase/amplitude network → RTS | Algorithms, timing, and receiver work | Real antenna behavior; not possible without antenna ports |
+| **2. OTA in a chamber** | Anechoic chamber + RTS | The complete radio works, repeatably | Real clutter and weather |
+| **3. Controlled outdoor** | Test site + drone with accurate GNSS | Real propagation and clutter | Every deployment situation |
+| **4. Field trial** | Live network, several base stations | Fusion, coverage, and coexistence with users | Exact repeatability |
+
+### 8.3 Choosing a Chamber Method
+
+The base station must see a flat wavefront, as if the target were far away. The usual far-field distance is `2D²/λ`, which reaches **about 37 to 93 m for the 7 GHz arrays in [Section 7.7](#77-cmwave-7-15-ghz-considerations)**. That is too long for most chambers, so compact methods matter.
+
+| Method | How It Works | Best For | Watch Out For |
+| :--- | :--- | :--- | :--- |
+| **Direct far field** | A probe placed far enough away | Small arrays | Room size |
+| **Compact range (CATR)** | A curved reflector creates a flat wavefront | Large arrays, high accuracy | Cost; a single feed gives only one direction |
+| **Plane wave generator (PWG)** | Many probes together form a flat wavefront | Compact multi-target tests | Probe calibration |
+| **Wireless cable** | Signal processing creates cable-like links to each antenna over the air | Products without antenna ports | Needs a well-conditioned probe-to-antenna matrix |
+
+[TR 37.941](https://www.3gpp.org/dynareport/37941.htm) describes anechoic chamber, compact range, near-field, and plane wave methods and their measurement uncertainty for *communication* tests. These are a good starting point for sensing tests.
+
+**Published ISAC examples**
+
+| Paper | Method | Reported Result |
+| :--- | :--- | :--- |
+| [2510.15457](https://arxiv.org/abs/2510.15457) | Conducted, phase/amplitude matrix + RTS | Two drones emulated; power error up to 0.9 dB |
+| [2603.10629](https://arxiv.org/abs/2603.10629) | Wireless cable, 3.5 GHz, 40 MHz | Two moving drones; angle error up to 1°, power error up to 1.2 dB |
+| [2609.39180](https://arxiv.org/abs/2609.39180) | Plane wave generator, 3 GHz | Works at 1.6 m instead of 7.2 m; angle within 1°, delay within 2.4 ns, speed within 0.15 m/s |
+| [2609.15153](https://arxiv.org/abs/2609.15153) | Cylindrical compact range, 2-4 GHz | Closely spaced targets within ±10° in azimuth |
+
+No 7 GHz example was found in this search, so plan extra time to validate a cmWave setup.
+
+### 8.4 Step-by-Step Chamber Test
+
+1. **Define the test.** Choose the target type, distance, speed, angle, and pass limits.
+2. **Calibrate the chamber.** Measure path loss, probe positions, and the flatness of the wavefront.
+3. **Calibrate the simulator.** Its own internal delay adds false distance: **1 ns of round-trip error = 15 cm**.
+4. **Measure the empty chamber.** Run sensing with the simulator off. Any detection is a false alarm caused by the chamber or by the base station's own signal.
+5. **Test one still target.** Check distance, angle, and signal strength.
+6. **Add movement.** Check speed, including values near the maximum unambiguous velocity.
+7. **Find the limits.** Weaken the echo until detection falls below target. This gives **sensing sensitivity**.
+8. **Add a second target.** Move the two closer until they merge. This gives **resolution**.
+9. **Add clutter and interference.** Use strong static echoes and signals from another cell.
+10. **Turn on data traffic.** Check that sensing and communication work together.
+11. **Repeat and report.** Record settings, software version, temperature, and uncertainty.
+
+**Setting the simulator correctly**
+
+- **Delay:** set only the *remaining* distance. For a 500 m target with the simulator 10 m away, add the delay for 490 m, minus the simulator's internal delay.
+- **Shortest target distance:** it cannot be less than the chamber distance plus the simulator's internal delay.
+- **Echo strength:** a real echo loses `(4π)³R⁴ / (λ²σ)` between isotropic antennas (`R` = distance, `σ` = RCS). For a small drone at 500 m and 7 GHz, that is **about 181 dB**. The path to and from a simulator 10 m away loses only about 139 dB, so the simulator must supply the remaining difference, including its antenna gains.
+
+### 8.5 What to Measure
+
+| Test Case | KPI | Example Limit | Common Cause of Failure |
+| :--- | :--- | :--- | :--- |
+| Empty chamber | False alarm, Type 1 | ≤ 5% | Self-interference, chamber reflections |
+| Single target | Detection probability | ≥ 95% | Low power, wrong threshold |
+| Distance and speed | 90th percentile error | ≤ 10 m, ≤ 5 m/s | Timing offset, Doppler ambiguity |
+| Angle | Error across the scan range | Set by position target* | Antenna phase calibration, beam squint |
+| Sensitivity | Weakest echo at 95% detection | Compare with link budget | Noise figure, processing loss |
+| Resolution | Smallest separable spacing | Near theory (`c/2B` for distance) | Windowing, phase noise |
+| Dynamic range | Weak target beside a strong one | Compare designs | Sidelobes, receiver saturation |
+| Self-interference | Isolation between transmit and receive | 65 or 80 dB (TR 38.765 assumptions) | Antenna coupling |
+| Sensing + data | Throughput and EVM change | Set by operator needs | Resource sharing, leakage |
+| Stability | Error over time and temperature | Compare designs | Oscillator and phase drift |
+
+<sub>*A 1° angle error means about 4.4 m sideways at 250 m and 8.7 m at 500 m. Detection, false alarm, distance, and speed limits follow the TR 38.765 study objectives.</sub>
+
+**How many repetitions?** A few successes prove little. To show 95% detection with 95% confidence, you need **59 successes in a row with no miss**. To *estimate* a rate near 95% within ±2 points, you need about **460 independent trials**. The same numbers apply to a 5% false alarm limit.
+
+### 8.6 Testing Sensor Fusion Over the Air
+
+A good result from each sensor does not guarantee a good fused result. These extra checks target fusion:
+
+| Check | How | What It Reveals |
+| :--- | :--- | :--- |
+| **Consistent target** | Drive one simulator per base station from the *same* virtual target path | Whether each node sees geometry that agrees |
+| **Time error** | Add a known clock offset to one node | How quickly fusion degrades; for distance, 3.3 ns of one-way error = 1 m |
+| **Position error** | Enter a slightly wrong location or direction for one node | Sensitivity to installation mistakes |
+| **Lost node** | Switch off one node during tracking | Whether the track survives |
+| **Wrong node** | Make one node report a false target | Whether fusion rejects bad data |
+| **Crossing targets** | Let two target paths cross | Whether identities get swapped |
+| **Camera/LiDAR** | Replay recorded data in sync, or test outdoors | A radio simulator cannot create images or point clouds |
+
+Always report the **fusion gain** against the best single node (see [Section 7.5](#75-kpis-for-performance-and-efficiency)).
+
+### 8.7 Outdoor and Field Tests
+
+**Reference position:** put an RTK-GNSS receiver on the drone and log its time and position. As a rule of thumb, the reference should be about **10 times more accurate** than the limit you are testing. Align clocks and coordinate systems *before* the flight.
+
+**Suggested flights:** hover, straight towards and away, sideways (little Doppler, so hard to separate from clutter), slow turns, two crossing drones, and flights near buildings. Also record periods with **no drone** to measure false alarms, and note birds and other traffic.
+
+| Published Trial | Setup | Result | Lesson |
+| :--- | :--- | :--- | :--- |
+| [2605.23561](https://arxiv.org/abs/2605.23561) (Nokia Bell Labs) | Commercial 5G hardware at 27.6 GHz, small drone, GNSS reference | Detected up to 500 m; median range error 0.09 m near and 0.23 m far, **after removing fixed offsets** | Slow or turning drones were missed when clutter removal suppressed them |
+| [2305.13924](https://arxiv.org/abs/2305.13924) | 5G base stations serving users | About 1 m accuracy; tracking beyond 1.4 km | Drone, car, and pedestrian tracked together |
+| [2512.14608](https://arxiv.org/abs/2512.14608) | 16.3 GHz radar as an ISAC stand-in + RF sensors, RTK reference | Fused error similar to radar alone (about 22 m), but better coverage | Fusion can improve **coverage** even when accuracy stays the same |
+
+### 8.8 Common Mistakes
+
+| Mistake | Consequence | Prevention |
+| :--- | :--- | :--- |
+| Ignoring simulator delay | Every distance is wrong by the same amount | Calibrate with a known reflector |
+| Testing only strong, single targets | Results look better than reality | Include weak, close, and slow targets |
+| No target-free runs | False alarms stay hidden | Always include empty tests |
+| Removing offsets after the test | Accuracy looks better than it is | Report results before *and* after correction |
+| Tuning thresholds on the test data | Results do not repeat | Fix settings before the final test |
+| Testing sensing without data traffic | Resource conflicts appear in the field | Test both together |
+
+### 8.9 Quick Checklist
+
+- [ ] Pass limits and number of repetitions agreed before testing
+- [ ] Chamber and simulator calibrated, with uncertainty recorded
+- [ ] Empty-chamber false alarms measured
+- [ ] Distance, speed, angle, sensitivity, and resolution tested
+- [ ] Clutter, interference, and data traffic included
+- [ ] Fusion checked with time errors, position errors, and a lost node
+- [ ] Outdoor results compared with an independent reference
+- [ ] Same scenarios run in simulation, chamber, and field, and differences explained
+
+**Tip:** reuse the scenarios from [Section 7.6](#76-suggested-simulation-plan). If simulation and chamber results disagree, check calibration first, then hardware effects such as phase noise and self-interference.
+
+<sub>Get radio transmission and drone flight permissions before outdoor tests. Delay, Doppler, path loss, and repetition numbers are calculated for this guide.</sub>
