@@ -33,7 +33,7 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [6.7 Security and Trust](#67-security-and-trust)
   - [6.8 What Comes Next: 6G](#68-what-comes-next-6g)
 - [7. Algorithms and KPIs for L1/PHY Simulation](#7-algorithms-and-kpis-for-l1phy-simulation)
-  - [7.1 Recommended Shortlist](#71-recommended-shortlist)
+  - [7.1 Which Algorithms to Simulate First](#71-which-algorithms-to-simulate-first)
   - [7.2 L1 Sensing Algorithms](#72-l1-sensing-algorithms)
   - [7.3 Multi-Node and Sensor Fusion Algorithms](#73-multi-node-and-sensor-fusion-algorithms)
   - [7.4 Sensing-Assisted Beam Management](#74-sensing-assisted-beam-management)
@@ -443,21 +443,53 @@ This section compares the algorithms used in the papers above and suggests which
 - This is **not an Ericsson position or product description**. The only Ericsson-specific evidence used is two public papers with Ericsson Research co-authors, marked **[E]**.
 - Symbols: `N` = subcarriers, `M` = OFDM symbols, `A` = receive antennas, `P` = number of targets.
 
-### 7.1 Recommended Shortlist
+### 7.1 Which Algorithms to Simulate First
 
-| Priority | Algorithm | Role | Why It Suits L1 | Main KPIs |
-| :--- | :--- | :--- | :--- | :--- |
-| **1. Build first** | 2D FFT (periodogram) + CFAR | Range-Doppler estimation and detection | Reuses OFDM processing, fixed run time, no training | Detection and false alarm probability, range/velocity RMSE |
-| **1. Build first** | Clutter suppression (high-pass or subspace) | Remove static and slow clutter | Clutter, not noise, often limits performance | SCNR gain, detection probability in clutter |
-| **1. Build first** | Weighted least squares (WLS) fusion | Combine detections from several nodes | Needs only small Level C-style reports | Position/velocity RMSE, fronthaul bits |
-| **1. Build first** | EKF tracking | Smooth and predict target motion | Very light, well understood | Track RMSE, continuity |
-| **2. Add next** | MUSIC / root-MUSIC | High-resolution angle estimation | Better resolution when antennas or symbols are few | Angle RMSE, resolution, run time |
-| **2. Add next** | In-band power + GPS beam prediction | Reduce beam sweeping | Strong accuracy at very low compute | Top-K accuracy, beam overhead, rate loss |
-| **3. Explore** | Learned clutter suppression (U-Net type) | Dense, moving clutter | Large gains where classical filters fail | Success rate, generalization, latency |
-| **3. Explore** | Learned compression (D-VQVAE) | Multi-node fusion with limited fronthaul | About 99% less fronthaul than raw data | RMSE versus fronthaul bits |
-| **4. Offline / higher layer** | Camera/LiDAR transformers, BEV fusion, foundation models | Multimodal perception | Milliseconds on a GPU, so not slot-level L1 | Accuracy versus FLOPs and latency |
+**The goal:** a base station sends a radio signal, receives the echoes, and works out *where* an object (such as a drone) is and *how fast* it moves. Several base stations then combine their answers to get a better one.
 
-**Takeaway:** start with **2D FFT → clutter suppression → CFAR → WLS fusion → EKF**. It is explainable, needs no training, and gives a baseline that any AI method must beat.
+No single algorithm does all of this. It takes a chain of five steps, where each step uses the output of the one before:
+
+```mermaid
+flowchart LR
+    E["Received echoes"] --> A["1. Clutter suppression"]
+    A --> B["2. 2D FFT"]
+    B --> C["3. CFAR detection"]
+    C --> D["4. WLS fusion"]
+    O["Detections from<br/>other base stations"] --> D
+    D --> F["5. EKF tracking"]
+    F --> G["Position, speed, path"]
+```
+
+#### Stage 1: Build this basic chain first
+
+| Step | Question It Answers | What It Does | How to Tell It Works |
+| :--- | :--- | :--- | :--- |
+| **1. Clutter suppression** | Which echoes can I ignore? | Removes echoes from buildings, ground, and other static objects | The target stands out more clearly (higher SCNR) |
+| **2. 2D FFT** | How far away, and how fast? | Turns the echoes into a map of distance versus speed | Small distance and speed errors |
+| **3. CFAR detection** | Is this peak a real object or just noise? | Compares each point on the map with its surroundings and keeps the strong ones | Finds most targets (Pd) with few false alarms (Pfa) |
+| **4. WLS fusion** | What do all base stations say together? | Combines their detections and trusts the more accurate ones more | Smaller error than the best single base station |
+| **5. EKF tracking** | Where is it going? | Links detections over time into a smooth path and predicts the next position | Smooth path, few lost targets |
+
+**Why start here?** These methods need no training data, are light enough to be realistic for L1, and are easy to debug. They also give you a **baseline**: a more advanced method is only worth using if it beats this chain.
+
+#### Stage 2: Improve the weak spots
+
+Add these one at a time, and only when the basic chain shows the problem:
+
+| If You See This Problem | Try This | What It Adds | Priority |
+| :--- | :--- | :--- | :--- |
+| Two close targets look like one, or angles are inaccurate | **MUSIC / root-MUSIC** | Sharper angle estimates, at higher compute cost | Next |
+| Beam search takes too much time | **Beam prediction from radio power + GPS** | Fewer beams to test, at low cost | Next |
+| Dense or moving clutter still hides the target | **Learned clutter suppression (U-Net)** | Better cleaning in difficult scenes, but needs training | Explore later |
+| Sending data between base stations uses too much capacity | **Learned compression (D-VQVAE)** | About 99% less data than sending raw signals | Explore later |
+
+#### Stage 3: Keep these outside L1
+
+Camera and LiDAR transformers, bird's-eye-view fusion, and foundation models can add useful information, but they typically take several milliseconds or more on a GPU. A 5G slot lasts only 0.5 ms at 30 kHz subcarrier spacing. Run them on an edge server and pass their results to L1.
+
+**Acronyms:** CFAR = constant false alarm rate. WLS = weighted least squares. EKF = extended Kalman filter. SCNR = signal-to-clutter-plus-noise ratio. Pd / Pfa = probability of detection / false alarm. MUSIC = multiple signal classification. D-VQVAE = distributed vector-quantized variational autoencoder.
+
+*Next: [Section 7.2](#72-l1-sensing-algorithms) gives the evidence and limits of each sensing algorithm, [Section 7.5](#75-kpis-for-performance-and-efficiency) defines the KPIs, and [Section 7.6](#76-suggested-simulation-plan) turns this into experiments.*
 
 ### 7.2 L1 Sensing Algorithms
 
@@ -615,7 +647,7 @@ cmWave sits inside the 7-24 GHz range often called **FR3** or the *upper mid-ban
 | [2411.12888](https://arxiv.org/abs/2411.12888) | Indoor measurements at 6.5 and 8.75 GHz, MUSIC delay refinement | The target added distinguishable paths at 6.5 GHz; 8.75 GHz saw more blockage | Bands behave differently even when close together |
 | [2510.00257](https://arxiv.org/abs/2510.00257) | cmWave channel sounder with 400 MHz bandwidth | 2.5 ns delay resolution; full 360° scan in under 0.9 ms | A route to real validation data |
 
-**Recommendation:** keep the same baseline chain (2D FFT → clutter suppression → CFAR → WLS → EKF) and use **7 GHz as the main 6G case**, with 3.5 GHz as the 5G baseline and 28 GHz for comparison. Add beamspace angle estimation first, then near-field and multiband fusion as separate studies.
+**Recommendation:** keep the same baseline chain (clutter suppression → 2D FFT → CFAR → WLS → EKF) and use **7 GHz as the main 6G case**, with 3.5 GHz as the 5G baseline and 28 GHz for comparison. Add beamspace angle estimation first, then near-field and multiband fusion as separate studies.
 
 **Data gap:** the public multimodal results above mostly use 60 GHz data, so do not assume AI models trained on them will transfer to cmWave. TR 38.901 clause 7.9 simulations are the practical starting point.
 
