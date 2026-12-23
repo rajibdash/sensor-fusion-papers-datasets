@@ -53,9 +53,10 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [8.9 Sensor Fusion OTA Tests](#89-sensor-fusion-ota-tests)
   - [8.10 Waveform and TDD/FDD Pattern Tests](#810-waveform-and-tddfdd-pattern-tests)
   - [8.11 AI Target Identification Tests](#811-ai-target-identification-tests)
-  - [8.12 Outdoor and Field Tests](#812-outdoor-and-field-tests)
-  - [8.13 Common Mistakes](#813-common-mistakes)
-  - [8.14 Quick Checklist](#814-quick-checklist)
+  - [8.12 Sensor Fusion Security Tests](#812-sensor-fusion-security-tests)
+  - [8.13 Outdoor and Field Tests](#813-outdoor-and-field-tests)
+  - [8.14 Common Mistakes](#814-common-mistakes)
+  - [8.15 Quick Checklist](#815-quick-checklist)
 
 ---
 
@@ -437,7 +438,7 @@ It models radio only, so multimodal studies must pair it with camera or LiDAR da
 
 ### 6.7 Security and Trust
 
-Fused results are only as reliable as their inputs. TR 33.777 warns that attackers may inject, replay, or modify radio signals to create false detections. It suggests that implementations may check results for consistency over time, realistic motion, and **correlation across sensing observations**, which multi-node fusion can support. No specific countermeasure is standardized.
+Fused results are only as reliable as their inputs. TR 33.777 warns that attackers may inject, replay, or modify radio signals to create false detections. It suggests that implementations may check results for consistency over time, realistic motion, and **correlation across sensing observations**, which multi-node fusion can support. No specific countermeasure is standardized. For how to test this, see [Section 8.12](#812-sensor-fusion-security-tests).
 
 ### 6.8 What Comes Next: 6G
 
@@ -1251,7 +1252,124 @@ flowchart LR
 
 No published test of target identification across *changing TDD patterns* was found in this search, so treat the unseen-pattern test as essential.
 
-### 8.12 Outdoor and Field Tests
+### 8.12 Sensor Fusion Security Tests
+
+The fault tests in [Section 8.9](#89-sensor-fusion-ota-tests) assume that problems are **accidents**. Security tests assume that someone is **trying to fool the system**. An attacker can make false data look realistic, so passing the fault tests is not enough.
+
+**Status, checked December 2026:** the 3GPP security study [TR 33.777](https://www.3gpp.org/dynareport/33777.htm) concludes:
+
+| Topic | 3GPP Conclusion | What It Means for You |
+| :--- | :--- | :--- |
+| **Access to results, network links** | Reuse existing 5G protection, such as IPsec and DTLS | Check that it is switched on and works |
+| **Fake or replayed radio signals** | No solution will be specified; possible checks are listed but not studied | Design and test your own defense |
+| **Someone listening to the sensing signal** | Cannot be prevented; no solution will be specified | Know what an outsider could learn |
+
+> **Safety and law:** run attack tests only on equipment you own or have written permission to test, in a shielded chamber, by cable, or on an isolated network. Jamming and false GNSS signals over the air are illegal in most countries, even for testing.
+
+#### What to Protect and Test
+
+| Area | Example Threat | Good Behavior | Where to Test |
+| :--- | :--- | :--- | :--- |
+| **1. Radio signal** | False echo, replayed signal, jamming | Reject it, or lower confidence and raise an alarm | Simulation, chamber |
+| **2. Camera and LiDAR** | Bright light, misleading image, false points | Depend more on the other sensors | Recorded data, laboratory |
+| **3. Time and position** | False GNSS signal, slowly shifted clock | Notice that nodes no longer agree; use a backup clock | Simulation, cable |
+| **4. Network links** | Changed, repeated, or delayed reports | Reject them; ignore old timestamps | Isolated network |
+| **5. Trusted node turned bad** | Base station or UE sends believable false data | Limit its influence; exclude it | Simulation, isolated network |
+| **6. AI model** | Poisoned training data, disguised target | Report "unknown" or fall back | Offline |
+| **7. Access and privacy** | Unauthorized request, too much data shared | Block it, record it, share only what is needed | Isolated network |
+
+**Start with areas 1, 3, and 5.** They affect fusion directly, and you can simulate them without extra hardware.
+
+#### Does Fusion Protect Against Attacks?
+
+**Often, but not always.** This example has 5 nodes, each measuring a 2D position with 3 m error per axis (20,000 simulated trials per case, calculated for this guide):
+
+| Case | Simple Average | Median | Outlier Check* |
+| :--- | :--- | :--- | :--- |
+| No attack | 1.9 m | 2.3 m | 2.0 m |
+| One node wrong by 10 m | 2.8 m | 2.6 m | 2.6 m (bad node rejected 49% of the time) |
+| One node wrong by 50 m | **10.2 m** | 2.6 m | 2.2 m (bad node always rejected) |
+| **All** nodes wrong by 50 m (shared cause) | **50 m** | **50 m** | **50 m** (no more alarms than normal) |
+
+<sub>Values are RMS position errors. *Each node is compared with the median of the others and removed if the difference is too large (99% limit). About 1% of good reports are also removed.</sub>
+
+What this shows:
+
+1. **Simple averaging is unsafe.** One bad node can move the result as far as it wants.
+2. **Small, careful attacks are the hardest to find.** Test small and slowly growing errors, not only large ones.
+3. **A shared weakness defeats fusion.** If every node uses the same GNSS time or the same map, they can all be wrong together and still agree.
+4. **Two nodes are not enough.** They can show *that* something is wrong, but not *which one* is wrong. Use at least three independent sources.
+
+#### Step-by-Step Security Test
+
+1. **List what matters.** Which wrong result would cause the most harm: a missed drone, a false drone, or a wrong position?
+2. **Define the attacker.** What can they reach: only the radio signal, one sensor, one node, or the network? How much do they know?
+3. **Measure normal behavior** without an attack, including normal false alarms.
+4. **Attack one input at a time,** from weak to strong.
+5. **Add realistic attacks:** a false target that moves smoothly, or an error that grows slowly.
+6. **Attack two inputs together** so that they agree with each other.
+7. **Attack the shared parts:** clock, GNSS, map, and the fusion function itself.
+8. **Check recovery.** Stop the attack and measure how long normal operation takes to return.
+9. **Check the cost of the defense:** how many *real* targets are now rejected, and how much delay is added?
+10. **Repeat after every software or AI model update.**
+
+#### Test Cases
+
+| Test | How (in simulation or a shielded setup) | What to Check |
+| :--- | :--- | :--- |
+| **False target** | Use the target simulator to create a target with no real object | Does another node or sensor contradict it? |
+| **Realistic false target** | Same, with smooth movement and micro-Doppler | Do motion checks alone fail? |
+| **Hidden target** | Raise the noise at one node | Does the system report "cannot see" instead of "empty"? |
+| **Slow drift** | Move one node's reports by a small, growing error | Error reached before detection |
+| **Shared clock error** | Shift the time of all nodes together | Does an independent clock or sensor notice? |
+| **Repeated report** | Send an old, valid report again | Rejected by replay protection and timestamp check |
+| **Changed report** | Alter a report on the way | Rejected by integrity protection |
+| **Believable bad node** | One authenticated node sends false data | Encryption does not help here; does fusion limit it? |
+| **Two bad nodes that agree** | Two of five nodes report the same false position | Does the defense still hold? |
+| **Sensor blinded** | Remove or overexpose the camera image | Does the radio track continue? |
+| **Unauthorized request** | Ask for results without permission | Blocked and logged |
+
+**A "hidden target" matters most for drone detection.** The system must know the difference between "no target" and "I cannot see".
+
+#### Defenses to Compare
+
+| Defense | Helps Against | Limit |
+| :--- | :--- | :--- |
+| **Robust fusion** (median, outlier removal) | One bad node | Weak against small errors, many bad nodes, or shared errors |
+| **Motion checks** | Sudden jumps | Realistic false targets pass |
+| **Cross-sensor checks** | Attacks on one sensor type | Consistent attacks on several sensors |
+| **Trust score per node** | Nodes that are often wrong | A node can behave well first, then attack |
+| **Changing the sensing signal** | Attacks that need to predict the signal | Not studied by 3GPP; echoing the live signal may still work |
+| **Encryption and integrity protection** | Changed or repeated messages | Does not stop false echoes or bad trusted nodes |
+| **Independent time source** | False GNSS signals | Extra cost |
+
+#### KPIs
+
+| KPI | How to Measure |
+| :--- | :--- |
+| **Attack success rate** | Attacks that cause a wrong final result / all attacks |
+| **Attack detection rate** | Attacks that raise an alarm / all attacks |
+| **False attack alarms** | Alarms without an attack |
+| **Time to detect** | Attack start to alarm |
+| **Largest hidden error** | Biggest position error reached *without* an alarm |
+| **Real targets rejected** | Correct targets removed by the defense |
+| **Recovery time** | Attack end to normal accuracy |
+
+Report **attack success** and **real targets rejected** together. A defense that rejects everything stops every attack, but is useless.
+
+#### Published Examples
+
+| Source | What It Shows | Lesson |
+| :--- | :--- | :--- |
+| [TR 33.777](https://www.3gpp.org/dynareport/33777.htm), clause 5.4 | An echo with changed time and Doppler can create a false target without decoding the signal | Encrypting the *data* does not protect *sensing* |
+| [2611.08658](https://arxiv.org/abs/2611.08658) | Compares wall echoes with a digital twin to expose replayed drones (ray-tracing simulation) | Surroundings can help, but formal guarantees covered only 3 of 24 streets |
+| [2304.14614](https://arxiv.org/abs/2304.14614) | Camera-only attacks compromised all six camera-LiDAR fusion models tested | AI fusion can be as weak as its weakest sensor |
+| [2106.07098](https://arxiv.org/abs/2106.07098) | Simple LiDAR attacks failed against camera-LiDAR fusion, but attacks consistent with the camera worked | Test **consistent** attacks, not only simple ones |
+| [2303.03470](https://arxiv.org/abs/2303.03470) | Monitoring sensor disagreement and fusing separate tracks greatly reduced attack success | Keep each sensor's result visible to the fusion step |
+
+The last three come from vehicles, not base stations. No published security test of a base station fused with cameras or LiDAR was found in this search.
+
+### 8.13 Outdoor and Field Tests
 
 **Reference position:** put an RTK-GNSS receiver on the drone and log its time and position. As a rule of thumb, the reference should be about **10 times more accurate** than the limit you are testing. Align clocks and coordinate systems *before* the flight.
 
@@ -1263,7 +1381,7 @@ No published test of target identification across *changing TDD patterns* was fo
 | [2305.13924](https://arxiv.org/abs/2305.13924) | 5G base stations serving users | About 1 m accuracy; tracking beyond 1.4 km | Drone, car, and pedestrian tracked together |
 | [2512.14608](https://arxiv.org/abs/2512.14608) | 16.3 GHz radar as an ISAC stand-in + RF sensors, RTK reference | Fused error similar to radar alone (about 22 m), but better coverage | Fusion can improve **coverage** even when accuracy stays the same |
 
-### 8.13 Common Mistakes
+### 8.14 Common Mistakes
 
 | Mistake | Consequence | Prevention |
 | :--- | :--- | :--- |
@@ -1277,9 +1395,10 @@ No published test of target identification across *changing TDD patterns* was fo
 | Testing a UE only in its best direction, in free space | Real-world range is much shorter | Rotate the UE and add a hand phantom |
 | Testing only one TDD pattern | Ghosts and speed limits appear after a network change | Test every pattern, and switch during tracking |
 | Splitting one flight into training and test data | AI accuracy looks too high | Keep whole flights and sites separate |
+| Testing only accidental faults, not deliberate attacks | Realistic false targets are accepted | Add the security tests in Section 8.12 |
 | Comparing fusion with the average sensor | Fusion gain looks too high | Compare with the best single sensor |
 
-### 8.14 Quick Checklist
+### 8.15 Quick Checklist
 
 - [ ] Pass limits and number of repetitions agreed before testing
 - [ ] Chamber and simulator calibrated, with uncertainty recorded
@@ -1295,6 +1414,8 @@ No published test of target identification across *changing TDD patterns* was fo
 - [ ] All sensors driven by one common scenario and clock
 - [ ] Fusion compared with the best single sensor
 - [ ] Fusion checked with time errors, position errors, late reports, and a lost node
+- [ ] Security tested against false targets, slow drift, a bad trusted node, and a shared clock error
+- [ ] Attack tests done only with permission, in a shielded or isolated setup
 - [ ] Outdoor results compared with an independent reference
 - [ ] Same scenarios run in simulation, chamber, and field, and differences explained
 
