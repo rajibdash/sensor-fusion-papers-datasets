@@ -12,11 +12,17 @@
 </p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, fusion server design and testing, vendor activities, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, Physical/L1 algorithms and KPIs, 
+OTA testing, practical fusion design, sensing-communication trade-offs, fusion server design and testing, capacity trade-off,
+vendor activities, and foundational standardization documents for 6G ISAC environments.
 
 ## Start Here
 
-**The idea in one minute:** ISAC lets a mobile network *sense* objects, such as drones, with the same radio signals it uses for communication. **Sensor fusion** combines several base stations, and optionally cameras or LiDAR, into one more reliable result.
+**The idea in one minute:** ISAC lets a mobile network *sense* objects, such as drones, with the same radio signals it 
+uses for communication. **Sensor fusion** combines several base stations (gNBs), and optionally cameras or LiDAR, into 
+one more reliable result.
+
+Today, ISAC is not limiting to only Drone detection as target, now its beyond that for other targets.
 
 **Choose your goal:**
 
