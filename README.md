@@ -10,7 +10,7 @@
 </p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, fusion server design and testing, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, sensing-communication trade-offs, fusion server design and testing, vendor activities, and foundational standardization documents for 6G ISAC environments.
 
 ## Start Here
 
@@ -27,10 +27,12 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
 | Know what sensing costs the network | [Section 10](#10-sensing-and-communication-together) |
 | Design or test a fusion server | [Section 11](#11-the-sensor-fusion-server) |
 | Check security | [8.12](#812-sensor-fusion-security-tests) |
+| See what vendors are doing | [Section 12](#12-vendor-activities-in-sensing-and-fusion) |
+| Read only the main lessons | [Section 13](#13-conclusion) |
 
 **New to the topic?** Read [6.2](#62-what-can-be-fused), [6.3](#63-where-fusion-happens), and [7.1](#71-which-algorithms-to-simulate-first) first.
 
-**How far to trust the content:** linked papers and 3GPP documents are the sources. Text marked as an *example*, *engineering guidance*, or *calculated for this guide* is a starting point, not a standard. Several 3GPP documents are still drafts, so check the latest version before you rely on them.
+**How far to trust the content:** linked papers and 3GPP documents are the sources. Text marked as an *example*, *engineering guidance*, or *calculated for this guide* is a starting point, not a standard. Several 3GPP documents are still drafts, so check the latest version before you rely on them. See also the [Disclaimer](#disclaimer).
 
 ## Table of Contents
 
@@ -100,6 +102,14 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [11.5 Testing the Server](#115-testing-the-server)
   - [11.6 Related Work](#116-related-work)
   - [11.7 Checklist](#117-checklist)
+- [12. Vendor Activities in Sensing and Fusion](#12-vendor-activities-in-sensing-and-fusion)
+  - [12.1 Where Vendors Fit in the Sensing Chain](#121-where-vendors-fit-in-the-sensing-chain)
+  - [12.2 Network and Chip Vendors](#122-network-and-chip-vendors)
+  - [12.3 Test Equipment Vendors](#123-test-equipment-vendors)
+  - [12.4 What Has Been Shown Publicly](#124-what-has-been-shown-publicly)
+  - [12.5 Possible Future Improvements](#125-possible-future-improvements)
+- [13. Conclusion](#13-conclusion)
+- [Disclaimer](#disclaimer)
 
 ---
 
@@ -2194,3 +2204,141 @@ No public test specification for a Sensing Function or a sensor fusion server wa
 - [ ] Function, interface, load, failure, and long-run tests passed
 - [ ] Security tests from Section 8.12 repeated on the complete server
 - [ ] Every input can be recorded and replayed
+
+---
+
+## 12. Vendor Activities in Sensing and Fusion
+
+This section shows what companies have **publicly announced** about ISAC and sensor fusion, and what may come next.
+
+> **Please read first (checked December 2026):** most sources here are press releases or company articles. Performance numbers are **the companies' own claims**, not independent results, and test conditions differ, so **do not compare them directly**. Companies are listed alphabetically. A missing company or feature means only that no clear public source was found in this search, not that it does not exist. This is not a product recommendation.
+
+### 12.1 Where Vendors Fit in the Sensing Chain
+
+```mermaid
+flowchart LR
+    R["Radio and network<br/>Ericsson, Huawei, Nokia,<br/>Samsung, Tejas, ZTE"] --> P["Processing and fusion<br/>edge computing and AI"]
+    Q["Chips and reference design<br/>Qualcomm"] --> R
+    O["Other sensors<br/>cameras, acoustic, radar"] --> P
+    P --> U["Users<br/>airports, public safety,<br/>operators"]
+    T["Test equipment<br/>Keysight,<br/>Rohde and Schwarz"] -.->|"verifies"| R
+```
+
+### 12.2 Network and Chip Vendors
+
+| Company | What Was Announced | Sensor Fusion Aspect | Stage |
+| :--- | :--- | :--- | :--- |
+| **Ericsson** | [ISAC System](https://www.prnewswire.com/news-releases/ericsson-brings-drone-detection-capabilities-to-mobile-networks-302926142.html) for drone detection (Nov 2026): multi-static, using several 5G sites, edge computing, and AI | Designed to complement radar and other sensors. A [demo in Poland](https://www.mobileeurope.co.uk/ericsson-play-aasseco-isac/) with Play and Asseco combined ISAC with **acoustic** detection | Small sensing-only pilots planned for 2027, wider use from 2028 |
+| **Huawei** | A research system (BSense) was [tested on a live Huawei 5G-A base station](https://www.helpnetsecurity.com/2026/04/02/5g-drone-detection-system-research/) in Shanghai: 4.9 GHz, 100 MHz, up to 1,000 m | One base station; an AI model classifies complete flight paths. No clear public source on multi-sensor fusion was found | Field research; [Caixin](https://www.caixinglobal.com/2026-02-12/beijing-orders-telecom-overhaul-to-track-drones-in-lower-skies-102413765.html) reports the company is active in 5G-A sensing in China |
+| **Nokia** | [Trial with KT](https://the-mobile-network.com/2026/12/kt-and-nokia-use-5g-ai-ran-to-detect-and-track-drones-in-urban-environments/) in dense urban Seoul (Dec 2026), extending AI-RAN to sensing | A [US defense contract](https://www.mobileeurope.co.uk/nokia-isac-us-military/) covers combining data from **multiple sensors** to track drones | Trial and development |
+| **Qualcomm** | [Trial with Verizon](https://www.manilatimes.net/2026/09/14/tmt-newswire/globenewswire/verizon-leads-6g-momentum-with-nine-new-forum-members-and-successful-real-world-isac-and-ai-native-trials/2424635): **four synchronized transmission points**, 100-400 MHz of millimeter-wave spectrum, tracking a drone and vehicles during normal data service | Multi-node radio sensing; also showed [drone classification and digital twins](https://www.rcrwireless.com/20260226/6g/qualcomm-mwc-barcelona-2026) | Prototype and demonstration |
+| **Samsung** | [Trial with Verizon](https://www.telecomstechnews.com/news/verizon-samsung-trial-ai-native-isac-sensing-on-vran/): one 5G base station, 40 MHz, and signals from six phones produced a **crowd-density map** | Uses several phones as signal sources; works *without* cameras | Trial |
+| **Tejas Networks** | [Demonstration with Qualcomm](https://www.tejasnetworks.com/press-and-news/tejas-networks-and-qualcomm-jointly-demonstrate-6g-integrated-sensing-and-communications-isac-technology-at-india-mobile-congress-2026/) in India (Oct 2026): 5G base station that detects vehicles and drones | Sensing combined with AI analysis | Demonstration |
+| **ZTE** | [Airport network in Dalian](https://www.zte.com.cn/global/about/news/ZTE-China-Unicom-Liaoning-and-Dalian-Changhai-Airport-launch-5G-A-ISAC-private-network-to-elevate-low-altitude-security-and-airport-safety.html) with China Unicom (Nov 2025); [10 millimeter-wave base stations in Nanjing](https://www.zte.com.cn/global/about/magazine/zte-technologies/2025/special-topic---5g-a-mmwave/special-topic---5g-a-mmwave/mmwave-isac-driving-low-altitude-economy.html) covering 10 km² | Dalian: edge AI fuses radio sensing with **video and map data**, including bird versus drone; the company claims up to 98% detection accuracy | Reported in daily operation (Dalian) |
+
+### 12.3 Test Equipment Vendors
+
+| Company | What Was Announced | Useful For |
+| :--- | :--- | :--- |
+| **Keysight** | [ISAC emulation](https://www.iotinsider.com/news/keysight-brings-multi-unmanned-aerial-vehicle-6g-sensing-into-the-lab) with a channel emulator (Nov 2026): hundreds of targets; monostatic, bistatic, and multistatic setups | Multi-node and fusion tests ([Sections 8.7](#87-bistatic-sensing-tests) and [8.9](#89-sensor-fusion-ota-tests)) |
+| **Rohde & Schwarz** | [ISAC test platform](https://www.rohde-schwarz.com/us/solutions/wireless-communications-testing/wireless-standards/6g/integrated-sensing-and-communication-isac/integrated-sensing-and-communication-isac_257028.html) based on a radar echo generator; the [demo](https://www.electronicspecifier.com/news/tech-videos/rohde-schwarz-in-lab-6g-sensing-with-isac-test-platform/) used a 24-44 GHz front end and showed micro-Doppler signatures as an extension | Target simulation ([Section 8.1](#81-the-basic-idea)) and drone identification ([Section 8.11](#811-ai-target-identification-tests)) |
+
+Check the frequency range before you choose equipment. A 24-44 GHz front end does not cover 3.5 or 7 GHz.
+
+### 12.4 What Has Been Shown Publicly
+
+**●** = described in the sources above  **○** = planned or stated as a goal  **–** = not found in this search
+
+| Company | Several Nodes Combined | Fusion With Other Sensors | AI Classification | Live Service or Deployment |
+| :--- | :---: | :---: | :---: | :---: |
+| **Ericsson** | ● | ● (acoustic) | ● | ○ (2027 pilots) |
+| **Huawei** | – | – | ● (research) | – |
+| **Nokia** | –* | ○ | – | – |
+| **Qualcomm** | ● | – | ● | – |
+| **Samsung** | – | – | – | – |
+| **Tejas Networks** | – | – | – | – |
+| **ZTE** | ● | ● (video, maps) | ● | ● |
+
+<sub>*The trial used several 5G base stations, but the source does not say whether their data was combined.</sub>
+
+**What the table shows**
+
+1. **Drones are the main first use,** which matches the Release 20 focus in 3GPP. Samsung's crowd map is an exception.
+2. **Fusion with other sensors is still rare in public.** Only two companies here showed it, with acoustic and video data. No public LiDAR example was found.
+3. **Fusion is mostly done outside the radio standard,** at the edge or in the application. This matches [Section 11.1](#111-where-it-sits).
+4. **Comparable results are missing.** Several announcements give no range, accuracy, or false alarm numbers.
+
+### 12.5 Possible Future Improvements
+
+These are this guide's suggestions, based on the gaps above and in earlier sections. They are **not** vendor roadmaps.
+
+```mermaid
+flowchart LR
+    A["Today<br/>Trials and pilots,<br/>mostly drones"] --> B["Next<br/>Several nodes,<br/>standard interfaces"]
+    B --> C["Later<br/>Cameras, LiDAR, and UEs<br/>in one fusion system"]
+    C --> D["6G vision<br/>Sensing as a normal<br/>network service"]
+```
+
+| Improvement | Why It Is Needed | Related Section |
+| :--- | :--- | :--- |
+| **Common test methods and KPIs** | Results cannot be compared today | [8.6](#86-what-to-measure) |
+| **Fusion between vendors** | Real networks mix equipment; reports and confidence values must mean the same | [6.3](#63-where-fusion-happens) |
+| **Standard interface for cameras and LiDAR** | Every project builds its own connection | [11.2](#112-how-it-interacts-with-other-parts) |
+| **Published false alarm rates** | Detection rate alone says little | [7.5](#75-kpis-for-performance-and-efficiency) |
+| **Security against false targets** | 3GPP will not specify a solution | [8.12](#812-sensor-fusion-security-tests) |
+| **Proof at 7-15 GHz** | Most public examples use other bands | [7.7](#77-cmwave-7-15-ghz-considerations) |
+| **Measured cost for users and energy** | Operators need a business case | [10](#10-sensing-and-communication-together) |
+
+**Questions to ask a vendor**
+
+1. What are the detection rate **and** the false alarm rate, for which target size and distance?
+2. How many base stations were used, and how were they synchronized?
+3. Does it work while users transmit data, and how much capacity does it cost?
+4. Which report level is supported (points or objects), and is the interface standard?
+5. How are other sensors connected, and who operates the fusion software?
+6. What does the system report when it cannot sense?
+7. Were the results checked by an independent party?
+
+---
+
+## 13. Conclusion
+
+ISAC gives mobile networks a new ability: to **sense** the world as well as connect it. One base station alone has clear limits. It measures distance well but sideways position poorly, it can be blocked, and it can be fooled. **Sensor fusion is what turns separate, imperfect measurements into a result that people can trust.**
+
+**Main lessons from this guide**
+
+1. **Start simple.** Clutter suppression, 2D FFT, CFAR, angle estimation, weighted least squares, and a Kalman filter are a strong base. Add AI only where it clearly beats them.
+2. **Geometry, alignment, and matching come before algorithms.** In the example of Section 9.4, a second node at the right angle reduced the error from 8.8 m to 1.4 m.
+3. **Test with realistic signals.** TDD gaps, clutter, timing errors, and user traffic change the results. A simulation without them looks too good.
+4. **More sensors do not always help.** Shared errors, wrong matches, or one bad node can make the fused result worse, or falsely confident.
+5. **Honesty is a safety feature.** A system must say "unknown" or "cannot see" instead of guessing.
+6. **Sensing must not harm communication.** Protect control channels, and measure the real cost in capacity and energy.
+7. **Standards define the framework, not the fusion method.** Release 20 begins with base stations and drones. Fusion quality is where implementations will differ.
+
+**What is still open:** public test standards for sensing, comparable field results, fusion between vendors, proven solutions at 7-15 GHz, standard connections for cameras and LiDAR, and protection against false targets.
+
+**Next step for readers:** choose one scenario, follow the simulation plan in [Section 7.6](#76-suggested-simulation-plan), and compare every improvement with the *best single sensor*. Measured evidence, not complexity, should decide what goes into a real system.
+
+---
+
+## Disclaimer
+
+**Purpose.** This document is for education and research only. It is not professional, engineering, safety, legal, or purchasing advice.
+
+**Not an official document.** It is not published, reviewed, or approved by 3GPP, ETSI, or any company, university, or author mentioned. For official requirements, always use the original specifications.
+
+**Accuracy.** The content was collected with care, but it may contain errors or become outdated. Several 3GPP documents and research papers used here are drafts or preprints. Many papers were reviewed only in part or by their abstract. Check the original source before you rely on any statement.
+
+**Example values.** Numbers marked as examples, estimates, or calculated for this guide come from simplified models. They are not guaranteed performance and must not be used as acceptance limits without your own verification.
+
+**Vendor information.** Company information comes from public sources in December 2026 and may have changed. Performance claims belong to the companies and were not verified. Mentioning a company or product is not a recommendation, and leaving one out is not a criticism.
+
+**Trademarks and copyright.** All names, trademarks, papers, datasets, and specifications belong to their owners. Linked datasets and papers have their own licenses; check them before use.
+
+**Safety and law.** Radio transmission, drone flights, security tests, and collection of personal data may need permission. You are responsible for following the laws and safety rules of your country. Do not use this guide as the only basis for a safety-critical system.
+
+**AI assistance.** Parts of this document, including text, calculations, and summaries, were prepared with the help of an AI tool.
+
+**No warranty.** The content is provided "as is", without warranty of any kind. The authors are not liable for any loss or damage resulting from its use.
+
+**Corrections are welcome.** If you find an error or an outdated link, please open an issue in this repository.
