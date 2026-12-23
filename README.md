@@ -32,6 +32,14 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [6.6 Simulating Fusion: The ISAC Channel Model](#66-simulating-fusion-the-isac-channel-model)
   - [6.7 Security and Trust](#67-security-and-trust)
   - [6.8 What Comes Next: 6G](#68-what-comes-next-6g)
+- [7. Algorithms and KPIs for L1/PHY Simulation](#7-algorithms-and-kpis-for-l1phy-simulation)
+  - [7.1 Recommended Shortlist](#71-recommended-shortlist)
+  - [7.2 L1 Sensing Algorithms](#72-l1-sensing-algorithms)
+  - [7.3 Multi-Node and Sensor Fusion Algorithms](#73-multi-node-and-sensor-fusion-algorithms)
+  - [7.4 Sensing-Assisted Beam Management](#74-sensing-assisted-beam-management)
+  - [7.5 KPIs for Performance and Efficiency](#75-kpis-for-performance-and-efficiency)
+  - [7.6 Suggested Simulation Plan](#76-suggested-simulation-plan)
+  - [7.7 Algorithms Covered in Each Paper](#77-algorithms-covered-in-each-paper)
 
 ---
 
@@ -420,3 +428,173 @@ Fused results are only as reliable as their inputs. TR 33.777 warns that attacke
 - **Two paths for non-3GPP data (draft):** combine it in the application layer, or collect it through the 6G Sensing Function. The study had reached no conclusion in the version checked.
 
 **Suggested reading order:** TS 22.137 (what is required) → TS 23.137 (architecture) → TR 38.765 (measurements and fusion split) → TR 38.901 clause 7.9 (simulation) → TR 22.870 clause 7.16 (6G multi-sensor fusion).
+
+---
+
+## 7. Algorithms and KPIs for L1/PHY Simulation
+
+This section compares the algorithms used in the papers above and suggests which to simulate first, from the viewpoint of a RAN vendor's physical layer (L1), such as Ericsson's.
+
+**How to read this section**
+
+- **Reported results** come from the cited papers. They use different scenarios, bandwidths, and hardware, so **do not compare numbers across papers**.
+- **L1 fit** and **priority** are this guide's engineering judgment, based on complexity, latency, fronthaul load, and training needs.
+- This is **not an Ericsson position or product description**. The only Ericsson-specific evidence used is two public papers with Ericsson Research co-authors, marked **[E]**.
+- Symbols: `N` = subcarriers, `M` = OFDM symbols, `A` = receive antennas, `P` = number of targets.
+
+### 7.1 Recommended Shortlist
+
+| Priority | Algorithm | Role | Why It Suits L1 | Main KPIs |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Build first** | 2D FFT (periodogram) + CFAR | Range-Doppler estimation and detection | Reuses OFDM processing, fixed run time, no training | Detection and false alarm probability, range/velocity RMSE |
+| **1. Build first** | Clutter suppression (high-pass or subspace) | Remove static and slow clutter | Clutter, not noise, often limits performance | SCNR gain, detection probability in clutter |
+| **1. Build first** | Weighted least squares (WLS) fusion | Combine detections from several nodes | Needs only small Level C-style reports | Position/velocity RMSE, fronthaul bits |
+| **1. Build first** | EKF tracking | Smooth and predict target motion | Very light, well understood | Track RMSE, continuity |
+| **2. Add next** | MUSIC / root-MUSIC | High-resolution angle estimation | Better resolution when antennas or symbols are few | Angle RMSE, resolution, run time |
+| **2. Add next** | In-band power + GPS beam prediction | Reduce beam sweeping | Strong accuracy at very low compute | Top-K accuracy, beam overhead, rate loss |
+| **3. Explore** | Learned clutter suppression (U-Net type) | Dense, moving clutter | Large gains where classical filters fail | Success rate, generalization, latency |
+| **3. Explore** | Learned compression (D-VQVAE) | Multi-node fusion with limited fronthaul | About 99% less fronthaul than raw data | RMSE versus fronthaul bits |
+| **4. Offline / higher layer** | Camera/LiDAR transformers, BEV fusion, foundation models | Multimodal perception | Milliseconds on a GPU, so not slot-level L1 | Accuracy versus FLOPs and latency |
+
+**Takeaway:** start with **2D FFT → clutter suppression → CFAR → WLS fusion → EKF**. It is explainable, needs no training, and gives a baseline that any AI method must beat.
+
+### 7.2 L1 Sensing Algorithms
+
+| Algorithm | Complexity | Reported Evidence | Strengths | Limits | KPIs to Check | L1 Fit |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **2D FFT / periodogram** | `O(MN log N + MN log M)` per antenna or beam | Used for delay-Doppler in [BS-UE fusion](https://arxiv.org/abs/2509.12646), [camera-assisted ISAC](https://arxiv.org/abs/2605.22090), and cell-free baselines | Fast, parallel, robust | Resolution set by bandwidth and observation time; sidelobes | Range/velocity RMSE, resolution, sidelobe level | High |
+| **CFAR detection** | About linear in range-Doppler cells | [Chalmers survey](https://research.chalmers.se/publication/551083/file/551083_Fulltext.pdf): cell-averaging and ordered-statistics CFAR suit extended targets and clutter | Controls false alarms without training | Degrades when noise assumptions fail; several detections per extended target | Pd, Pfa, ROC curve | High |
+| **MUSIC (angle)** | About `O(A³)` plus grid search | Used for angle in [BS-UE fusion](https://arxiv.org/abs/2509.12646) | Resolves closely spaced targets | Biased with coherent multipath; needs the number of targets | Angle RMSE versus CRLB, resolution probability | Medium-High |
+| **2D-rootMUSIC clutter suppression [E]** | Avoids the 2D-MUSIC grid search | [2511.01599](https://arxiv.org/abs/2511.01599): lower bistatic velocity RMSE than background subtraction, with no clutter reference needed. *Ideal* background subtraction had better angle accuracy | Works from the live signal | Tested on static clutter, 12 × 12 antennas, 28 GHz | SCNR, angle/velocity/range RMSE | Medium-High |
+| **Kronecker-separable clutter estimation [E]** | Lower, since space and time are handled separately | [2601.05032](https://arxiv.org/abs/2601.05032): suppresses clutter with non-zero Doppler and tolerates moderate model mismatch | Covers moving clutter; also models channel aging | Relies on near-separable clutter | SCNR, range-angle/range-velocity map quality, channel estimation NMSE | High |
+| **Rolling-median high-pass filter** | Low | [2610.40586](https://arxiv.org/abs/2610.40586): best classical filter in most cases; normalized success 25.7-90.0% | Very simple | Drops sharply in dense, dynamic clutter | Success rate, Pd | High (baseline) |
+| **Residual U-Net clutter suppression** | GPU/accelerator inference | Same paper: 62.8-94.2% in the same cases | Much stronger in hard clutter | Simulated data; needs training and generalization tests | Success rate, position error, latency | Medium |
+| **Successive interference cancellation** | `O(MN log N + MN log M)` | [2507.20942](https://arxiv.org/abs/2507.20942): better BER, EVM, and radar SINR; tested at 3.68 GHz | Helps communication *and* sensing | Needs good reconstruction of the cancelled signal | BER, EVM, image SINR | High |
+| **Deep unfolding** | Fixed number of iterations | [DL survey](https://arxiv.org/abs/2509.06968) and [Chalmers survey](https://research.chalmers.se/publication/551083/file/551083_Fulltext.pdf): fewer parameters and less training data than black-box networks | Predictable latency, keeps model structure | Needs a good underlying algorithm | Loss versus full algorithm, iterations, latency | Medium-High |
+
+The normalized success rate is the share of trials with position error below 10 m, relative to a reference method that knows the clutter.
+
+### 7.3 Multi-Node and Sensor Fusion Algorithms
+
+| Algorithm | Fusion Level | Reported Evidence | Cost | KPIs to Check | L1 Fit |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Weighted/iterative least squares** | Parameter | [2509.12646](https://arxiv.org/abs/2509.12646): 38% lower position RMSE than BS-only sensing, plus full 2D velocity (one scenario, 3 targets) | Very low; small reports | Position/velocity RMSE, convergence, association errors | High |
+| **EKF fusion** | State | [2503.24253](https://arxiv.org/abs/2503.24253): ISAC + IMU average error 5.6 cm versus 8.2 cm ISAC-only (indoor, 27.4 GHz, measured) | Very low | Track RMSE, 90th percentile error | High |
+| **DNN fusion** | State | Same paper: 3 cm average error, but trained at the test site | Low-medium | As above, plus performance at unseen sites | Medium |
+| **Voting (n-out-of-K)** | Decision | [2208.07592](https://arxiv.org/abs/2208.07592): models fusion accuracy and picks which nodes sense or communicate | Minimal | Fused Pd/Pfa, communication SINR | High |
+| **D-VQVAE** | Compressed signal | [2602.20319](https://arxiv.org/abs/2602.20319): 82 kbit instead of 67 Mbit per update, with better accuracy than MUSIC and compressed-sensing baselines | 1.2M-parameter encoder per node, but a 206M-parameter central decoder; up to 24 ms decoding per batch of 20 (GPU) | RMSE versus fronthaul bits, encoder latency | Medium |
+| **Graph attention (mirror-GAT)** | Signal + network control | [2507.06612](https://arxiv.org/abs/2507.06612): close to the larger dynamic-graph model at lower complexity | Medium | Position/velocity RMSE, sum rate, robustness to imperfect channel knowledge | Low-Medium (better for network optimization) |
+| **Mixture-of-experts (MoE)** | Feature | [2512.01750](https://arxiv.org/abs/2512.01750): adapts to sensor quality; the sparse version runs only selected experts | Reduced by sparsity | Accuracy under sensor failure, active experts | Low |
+| **Over-the-air pooling** | Feature | [2302.09771](https://arxiv.org/abs/2302.09771): about 10x lower air latency than digital transmission in some settings | Needs tight synchronization | Inference accuracy, air latency | Low (research) |
+
+**Choosing a fusion level:** the [network-level ISAC survey](https://arxiv.org/abs/2505.01295) notes that coherent fusion offers the best performance but needs network-wide phase synchronization, while non-coherent fusion relaxes timing. Start with non-coherent, parameter-level fusion. It also matches Level C reporting (see [Section 6.3](#63-where-fusion-happens)).
+
+### 7.4 Sensing-Assisted Beam Management
+
+| Method | Reported Accuracy | Compute / Latency | Lesson for L1 |
+| :--- | :--- | :--- | :--- |
+| **mmWave power only** ([2601.01033](https://arxiv.org/abs/2601.01033)) | Top-1 60%, Top-5 98% | Light CNN/MLP | A strong baseline |
+| **mmWave power + GPS** (same) | Top-1 61%, Top-5 98% | Most latency-efficient | The authors' recommended default |
+| **All five modalities** (same) | Top-1 52%, Top-5 94% | Higher | **More sensors can reduce accuracy** if fused poorly |
+| **AMBER, beam index + GPS** ([2512.11331](https://arxiv.org/abs/2512.11331)) | Top-1 58.8% | 0.077 GFLOPs, 8.0 ms | Best efficiency |
+| **AMBER, all modalities** (same) | Top-1 64.2% | 47.3 GFLOPs, 22.6 ms | +5.3 points for about 600x the FLOPs |
+| **BEV fusion** ([2604.05668](https://arxiv.org/abs/2604.05668)) | 86.5% distance-based accuracy | 1,172 GFLOPs, 20.8 ms (NVIDIA H100) | Suited to an edge server, not L1 |
+| **Occlusion-aware transformer** ([2603.25799](https://arxiv.org/abs/2603.25799)) | Top-3 86.5%, position RMSE 1.33 m | Not compared here | Little beam gain over camera-only (86.0%), but better blockage and position estimates |
+| **Camera-assisted beam search** ([2605.22090](https://arxiv.org/abs/2605.22090)) | Lower angle RMSE than echo-only and Kalman methods | 71% less beam-steering overhead | Useful for UAV acquisition |
+
+**Timing check:** an NR slot lasts 0.5 ms at 30 kHz subcarrier spacing and 0.125 ms at 120 kHz. The 8-23 ms models above therefore cannot run once per slot. Use them to *prepare* beam candidates every few tens of milliseconds, while L1 handles fast tracking.
+
+### 7.5 KPIs for Performance and Efficiency
+
+**Sensing performance**
+
+| KPI | How to Measure | Starting Target | Applies To |
+| :--- | :--- | :--- | :--- |
+| Detection probability (Pd) | Detected true targets / all true targets | ≥ 95% | FFT, CFAR, clutter suppression, fusion |
+| False alarm, Type 1 | Share of target-free drops with any detection | ≤ 5% | CFAR, fusion |
+| False alarm, Type 2 | Detections matching no target / all detections, averaged over drops | ≤ 5% | CFAR, association, fusion |
+| Position error (90th percentile) | Horizontal and vertical error after association | ≤ 10 m (5G UAV study) | Estimation, fusion, tracking |
+| Velocity error (90th percentile) | Error versus true velocity | ≤ 5 m/s (5G UAV study) | Doppler estimation, fusion |
+| RMSE versus CRLB | Gap to the theoretical bound across SNR | As small as possible | FFT, MUSIC, learned estimators |
+| SCNR gain | Signal-to-clutter-plus-noise ratio, after minus before (dB) | Compare methods | Clutter suppression |
+| Track quality | OSPA/GOSPA, track loss, ID switches | Compare methods | Tracking |
+
+Numeric targets follow TR 38.765 (see [Section 6.5](#65-performance-targets-for-evaluating-fusion)). OSPA/GOSPA are common tracking metrics, not taken from the papers above.
+
+**Fusion benefit**
+
+| KPI | How to Measure | What It Shows |
+| :--- | :--- | :--- |
+| Fusion gain | `1 - RMSE_fused / RMSE_best_single_node` | Whether fusion beats the **best** single node, not just the average |
+| Marginal gain per node or sensor | KPI change when one input is added | Whether the extra input is worth its cost |
+| Robustness | KPI loss with a missing node, sensor failure, or timing error | Behavior in real deployments |
+| Association accuracy | Correctly matched detections / all matches | A frequent hidden cause of fusion errors |
+
+**L1 efficiency**
+
+| KPI | How to Measure | Why It Matters |
+| :--- | :--- | :--- |
+| Compute | Operations per sensing update (GMACs or FLOPs) | Sizing of L1 hardware |
+| Latency | Mean **and** 99th percentile, on stated hardware | Real-time feasibility |
+| Memory | Model or covariance size, plus data buffer | Often the limit before compute |
+| Fronthaul load | Bits per node per update | Decides raw, compressed, or parameter-level fusion |
+| Sensing overhead | Sensing resources / total radio resources | Cost to communication capacity |
+| Communication impact | Throughput, BLER, or EVM with and without sensing | Confirms sensing does not harm users |
+| Efficiency score | Accuracy gain per added GFLOP or fronthaul bit | Fair comparison of AI and classical methods |
+
+### 7.6 Suggested Simulation Plan
+
+**Example starting parameters** (calculated for monostatic sensing; adjust to your scenario)
+
+| Parameter | FR1 | FR2 |
+| :--- | :--- | :--- |
+| Carrier / subcarrier spacing | 3.5 GHz / 30 kHz | 28 GHz / 120 kHz |
+| Occupied bandwidth | 98.3 MHz (273 PRBs) | 380.2 MHz (264 PRBs) |
+| Range resolution `c / 2B` | 1.53 m | 0.39 m |
+| Sensing symbols | 256, one every 0.25 ms | 256, one every 62.5 µs |
+| Observation time | 64 ms | 16 ms |
+| Velocity resolution | 0.67 m/s | 0.33 m/s |
+| Unambiguous velocity | ±85.7 m/s | ±42.9 m/s |
+| Range covered by the normal cyclic prefix | About 350 m | About 88 m |
+
+Two traps to watch for: echoes beyond the cyclic prefix range cause inter-symbol interference, and a drone at 180 km/h (50 m/s) exceeds the FR2 velocity limit above unless sensing symbols are sent more often.
+
+**Step-by-step experiments**
+
+| Step | Add | Compare Against | Decide Using |
+| :--- | :--- | :--- | :--- |
+| 1 | One node, one target, 2D FFT + CFAR | CRLB | Pd, Pfa, RMSE versus SNR |
+| 2 | TR 38.901 clutter and suppression filters | No suppression, ideal clutter removal | SCNR gain, Pd |
+| 3 | MUSIC / root-MUSIC for angle | FFT beamforming | Angle RMSE versus run time |
+| 4 | 2 to 7 nodes with WLS fusion | Best single node, simple averaging | Fusion gain, fronthaul bits |
+| 5 | Timing, frequency, and node position errors | Ideal synchronization | Robustness |
+| 6 | EKF tracking with several moving targets | No tracking | Track quality |
+| 7 | One AI block (clutter **or** compression) | Best classical method from steps 2-4 | Accuracy gain per GFLOP; unseen scenarios |
+
+**For trustworthy results:** use the same channel drops for every algorithm, report confidence intervals, include drops without targets, and test AI models on scenarios not used in training.
+
+### 7.7 Algorithms Covered in Each Paper
+
+| Topic | Paper | Main Algorithms |
+| :--- | :--- | :--- |
+| Multimodal ISAC | [Cloud-Edge-Terminal framework](https://arxiv.org/abs/2506.22507) | Decoder-only transformer, semantic communication, multi-agent modes |
+| | [Camera-cooperative UAV sensing](https://arxiv.org/abs/2605.22090) | Cross-attention alignment, hierarchical beam scan, range-Doppler FFT |
+| | [Multimodal MoE](https://arxiv.org/abs/2512.01750) | Dense and sparse mixture-of-experts |
+| | [SIMAC](https://arxiv.org/abs/2503.08726) | Cross-attention fusion, joint source-channel coding, LLM-based encoder |
+| | Beam prediction: [2309.11811](https://arxiv.org/abs/2309.11811), [2604.05668](https://arxiv.org/abs/2604.05668), [2512.11331](https://arxiv.org/abs/2512.11331), [2603.25799](https://arxiv.org/abs/2603.25799), [2601.01033](https://arxiv.org/abs/2601.01033) | CNN + transformer, BEV fusion, masked transformer, multi-task transformer, CNN/MLP |
+| Cooperative RF | [BS-UE fusion](https://arxiv.org/abs/2509.12646) | MUSIC, periodogram, iterative weighted least squares |
+| | [Multi-point ISAC](https://arxiv.org/abs/2208.07592) | CNN on spectrograms, optimal voting |
+| | [Cell-free D-VQVAE](https://arxiv.org/abs/2602.20319) | Distributed VQ-VAE; MUSIC and compressed-sensing baselines |
+| | [Graph learning](https://arxiv.org/abs/2507.06612) | Dynamic graph attention, mirror-GAT, 3D-CNN |
+| | [ISAC + inertial fusion](https://arxiv.org/abs/2503.24253) | Two-stage DNN, EKF baseline |
+| | Overviews: [2405.06305](https://arxiv.org/abs/2405.06305), [2505.01295](https://arxiv.org/abs/2505.01295) | CoMP, coordinated beamforming, MUSIC, maximum likelihood localization |
+| Foundation models | [WMFM](https://arxiv.org/abs/2512.23897), [physics-guided model](https://arxiv.org/abs/2602.04016) | Contrastive learning, masked autoencoder transformer |
+| | Survey: [2601.03181](https://arxiv.org/abs/2601.03181) | Multimodal foundation models for prediction and control |
+| Edge learning | [2512.03374](https://arxiv.org/abs/2512.03374), [2302.09771](https://arxiv.org/abs/2302.09771), [2508.15185](https://arxiv.org/abs/2508.15185) | Vertical/over-the-air federated learning, alternating optimization, AirPooling |
+| Datasets | [SynthSoM](https://arxiv.org/abs/2501.07459), [Great-X](https://arxiv.org/abs/2507.08716), [MM-Fi](https://arxiv.org/abs/2305.10345) | 3D FFT + CFAR, knowledge distillation, least-mean-square fusion weights |
+| | [Multimodal-Wireless](https://arxiv.org/abs/2511.03220), [SiGMA](https://arxiv.org/abs/2611.20665) | GPT-2-based beam prediction, ray-traced data generation |
+| AI/ML surveys | [2509.06968](https://arxiv.org/abs/2509.06968), [Chalmers](https://research.chalmers.se/publication/551083/file/551083_Fulltext.pdf), [2208.02157](https://arxiv.org/abs/2208.02157), [2306.14143](https://arxiv.org/abs/2306.14143) | CNN, LSTM, autoencoders, reinforcement learning, deep unfolding, EKF |
+| ISAC surveys | [2504.06830](https://arxiv.org/abs/2504.06830), [2611.01521](https://arxiv.org/abs/2611.01521) | 2D FFT, MUSIC, compressed sensing, Kalman filtering, AI for joint sensing, communication, and computation |
+| Added for L1 | [2511.01599](https://arxiv.org/abs/2511.01599) **[E]**, [2601.05032](https://arxiv.org/abs/2601.05032) **[E]**, [2610.40586](https://arxiv.org/abs/2610.40586), [2507.20942](https://arxiv.org/abs/2507.20942) | Clutter suppression, interference cancellation |
+
+**Not assessed:** three papers in Sections 2 and 3 (environment reconstruction, the 6G cooperative sensing field trial, and multi-base localization fusion) were not reviewed because an arXiv full text was not found by title search.
