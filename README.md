@@ -3,7 +3,7 @@
 # Sensor Fusion in Integrated Sensing and Communication (ISAC): Research Papers & Datasets
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, and foundational standardization documents for 6G ISAC environments.
 
 ---
 
@@ -239,3 +239,156 @@ Rather than adding external optical/depth hardware, these papers focus on fusing
    * **Venue / Year:** IEEE Transactions on Wireless Communications (accepted) / arXiv (`arXiv:2508.15185`), 2025
    * **Key Focus:** Analyzes how sensing noise and aggregation distortion affect convergence, and jointly allocates resources under latency and energy budgets.
    * **Link:** [https://arxiv.org/abs/2508.15185](https://arxiv.org/abs/2508.15185)
+
+---
+
+## 6. 3GPP ISAC Specifications: A Sensor Fusion Guide
+
+This section explains what 3GPP documents say about combining sensing data. Versions were checked against the 3GPP archive in December 2026; follow the links for the latest.
+
+**The key point:** 3GPP defines the *inputs, architecture, measurements, and performance metrics* for fusion. It does **not** standardize a fusion algorithm; that choice is left to implementers.
+
+**How to read the numbers:** a **TS** (Technical Specification) contains normative requirements, while a **TR** (Technical Report) records a study. Version 19.x.y belongs to Release 19, 20.x.y to Release 20, and so on. Versions below 3.0.0 are drafts.
+
+### 6.1 Specification Map
+
+| Document | Title / Topic | Group | Version Checked | Relevance to Fusion |
+| :--- | :--- | :--- | :--- | :--- |
+| [TR 22.837](https://www.3gpp.org/dynareport/22837.htm) | Study on ISAC (use cases) | SA1 | 19.4.0 | 5G use cases such as intruder detection, UAV tracking, automotive, factories, and health monitoring |
+| [TS 22.137](https://www.3gpp.org/dynareport/22137.htm) | ISAC service requirements (Stage 1) | SA1 | 21.0.0 | Defines 3GPP and non-3GPP sensing data, and their joint processing |
+| [TR 38.901](https://www.3gpp.org/dynareport/38901.htm) (clause 7.9) | Channel model for ISAC | RAN1 | 19.6.0 | Common simulation basis for testing sensing and fusion algorithms |
+| [TR 23.700-14](https://www.3gpp.org/dynareport/23700-14.htm) | Study on ISAC architecture (Stage 2) | SA2 | 20.0.0 | Compares architectures, including distributed processing chains |
+| [TS 23.137](https://www.3gpp.org/dynareport/23137.htm) | ISAC architecture and procedures (Stage 2) | SA2 | 20.1.0 | Defines the Sensing Function (SenF), which aggregates and processes data from multiple gNBs |
+| [TR 38.765](https://www.3gpp.org/dynareport/38765.htm) | Study on ISAC for NR | RAN1 | 20.0.0 | Measurement levels, where fusion happens, and multi-node results |
+| [TS 38.480](https://www.3gpp.org/dynareport/38480.htm) / [38.482](https://www.3gpp.org/dynareport/38482.htm) / [38.483](https://www.3gpp.org/dynareport/38483.htm) | Ns interface: principles, transport, and application protocol (NsAP) | RAN3 | 0.2.0 (drafts) | Carries sensing control and data between gNB and SenF |
+| [TR 33.777](https://www.3gpp.org/dynareport/33777.htm) | Study on ISAC security and privacy | SA3 | 20.0.0 | Spoofing risks and plausibility checks across sensing observations |
+| [TR 22.870](https://www.3gpp.org/dynareport/22870.htm) | Study on 6G use cases and service requirements | SA1 | 20.0.0 | Includes a dedicated multi-sensor fusion use case (clause 7.16) |
+| [TR 38.914](https://www.3gpp.org/dynareport/38914.htm) | Study on 6G scenarios and requirements | RAN | 20.1.0 | Minimum 6G sensing performance targets |
+| [TR 38.760-1](https://www.3gpp.org/dynareport/38760-1.htm) | Study on 6G Radio, RAN1 aspects | RAN1 | 1.0.0 (draft) | How to score fused detections from multiple nodes |
+| [TR 23.801-01](https://www.3gpp.org/dynareport/23801-01.htm) | Study on 6G system architecture | SA2 | 0.11.0 (draft) | Options for bringing camera, LiDAR, and Wi-Fi data into 6G sensing |
+
+### 6.2 What Can Be Fused
+
+TS 22.137 defines these inputs:
+
+| Input | Meaning | Examples |
+| :--- | :--- | :--- |
+| **3GPP sensing data** | Derived from 3GPP radio signals affected by an object or environment | Reflections measured by a gNB or UE |
+| **Non-3GPP sensing data** | Provided by other sensors | Video, LiDAR, sonar, radar, Wi-Fi sensing |
+| **Sensing assistance information** | Trusted third-party information that helps derive a result | Maps, UE position and velocity |
+
+Two requirements matter most for sensor fusion, both subject to user consent, regulation, and operator policy (clause 5.2.1):
+
+- The 5G system **shall** be able to collect non-3GPP sensing data from authorized sensors.
+- The 5G system **should** support joint processing of 3GPP and non-3GPP sensing data to derive a *combined sensing result*.
+
+Clause 7 applies the 5G requirements to 6G as well.
+
+**What the Release 20 architecture covers:** TS 23.137 is narrower than these requirements. It covers only 3GPP radio sensing by gNBs, for detecting and tracking aerial objects such as drones. Camera or LiDAR fusion is therefore a service requirement, but not part of this architecture.
+
+### 6.3 Where Fusion Happens
+
+```mermaid
+flowchart LR
+    G1["gNB 1<br/>(Sensing Entity)"] -->|"sensing data (Ns)"| S["Sensing Function (SenF)<br/>aggregate, process, generate result"]
+    G2["gNB 2<br/>(Sensing Entity)"] -->|"sensing data (Ns)"| S
+    S -->|sensing result| N["NEF"]
+    N --> A["External application (AF)"]
+    S -->|sensing result| T["Trusted application (AF)"]
+```
+
+The SenF may be split into control (SenF-C) and processing (SenF-P) parts, with no standardized interface between them in Release 20.
+
+TR 38.765 defines four measurement levels. The level decides how much processing the gNB does and what is left for the SenF to fuse:
+
+| Level | What the gNB Reports | Fusion Type* | Work Left for the SenF | Reporting Load | Study Outcome |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **A** | Raw channel samples (amplitude and phase) | Signal-level | Almost all processing | Highest | Not supported |
+| **B** | Delay, Doppler, and/or angle profiles | Signal/feature-level | Point/path extraction, clustering, cross-gNB fusion, detection, tracking | Tens of Mb to hundreds of Gb per TRP | Evaluated |
+| **C** | Detected paths or points: range, velocity, angle or position, power, confidence | Point/feature-level | Clustering, cross-gNB fusion, detection, tracking | Several Kb to tens of Kb per TRP | **Agreed for specification** in a potential normative phase |
+| **D** | Detected objects: position, 3D velocity, confidence | Object/decision-level | Object-level aggregation, inter-gNB detection and tracking | A few Kb per gNB | Depends on resolving possible privacy and security issues |
+
+<sub>*The fusion type names are this guide's mapping to common sensor fusion terms, not 3GPP wording. Reporting load is per measurement payload. TRP = transmission/reception point.</sub>
+
+### 6.4 Fusion Methodology and Algorithms
+
+**What 3GPP says about algorithms**
+
+- **TR 38.765 (5G):** its evaluation procedure lists fusion across multiple sensing transmitters/receivers, and tracking, as *optional* processing steps. It names 2D FFT and MUSIC only as examples of processing methods that companies may report.
+- **TR 38.760-1 (6G):** companies report their own detection, tracking, and fusion algorithms. When fusion is used, the *fused* objects are the ones scored against the true targets.
+- **TR 23.700-14 (Solution #23):** proposed chaining several processing functions, using fusion, AI/ML, or rule-based methods. This was a study proposal and did not become a standardized processing chain.
+- **TR 23.801-01 (6G):** a draft solution places the fusion of 3GPP and non-3GPP data outside SA2's scope.
+
+**Typical processing chain**
+
+The steps follow TR 38.765. Apart from 2D FFT and MUSIC, the algorithms are **common choices from the radar and sensor fusion field, not 3GPP requirements**.
+
+| Step | Purpose | Common Algorithms |
+| :--- | :--- | :--- |
+| 1. Parameter estimation | Get range, velocity, and angle from echoes | 2D FFT, MUSIC, ESPRIT |
+| 2. Detection | Separate targets from noise and clutter | CFAR, learned detectors |
+| 3. Clustering | Group points belonging to one object | DBSCAN |
+| 4. Alignment | Put all nodes in one time and coordinate frame | Local-to-global coordinate transform, time synchronization |
+| 5. Association | Match detections across nodes and over time | Nearest neighbor, Hungarian algorithm, JPDA |
+| 6. Fusion | Combine matched measurements | Weighted least squares, Bayesian fusion, covariance intersection |
+| 7. Tracking | Estimate motion over time | Kalman filter, EKF/UKF, particle filter, IMM |
+| 8. Multimodal fusion | Add camera, LiDAR, or radar data | Transformers, bird's-eye-view fusion, mixture-of-experts (see Sections 2 and 5) |
+
+Several TR 38.765 details feed directly into these steps: each Level C or D measurement includes a **confidence metric** that can weight the fusion, and **TRP location** and **coordinate transformation information** support alignment.
+
+**Does multi-node fusion help?** In TR 38.765's UAV study, far more sources met all performance objectives when using measurements from several TRPs:
+
+| Configuration | Single TRP | Multiple or All TRPs |
+| :--- | :--- | :--- |
+| Baseline 1 (52 dBm transmit power, 80 dB isolation) | 3 of 11 sources | **9 of 10 sources** |
+| Baseline 2 (37 dBm transmit power, 65 dB isolation) | 2 of 9 sources | **7 of 9 sources** |
+
+### 6.5 Performance Targets for Evaluating Fusion
+
+**Study objectives and 6G targets**
+
+| Metric | 5G NR UAV Study (TR 38.765) | 6G Indoor Factory (TR 38.914) | 6G Urban Macro (TR 38.914) |
+| :--- | :--- | :--- | :--- |
+| Detection | 5% missed detection | 95% detection | 95% detection |
+| False alarm | 5% (Type 1 and Type 2) | 5% | 5% |
+| Horizontal accuracy | 10 m | 2 m | 5 m |
+| Vertical accuracy | 10 m | N/A | 8 m (depends on target type) |
+| Velocity accuracy | 5 m/s | 2 m/s | 4 m/s |
+
+Accuracy values are at 90% confidence. *Type 1* false alarms occur when no target is present; *Type 2* are detections that match no true target when targets are present.
+
+**5G service categories (TS 22.137, Table 6.2-1, simplified)**
+
+| Category | Typical Use | Horizontal / Vertical Accuracy | Max Latency | Refresh Interval | Missed Detection / False Alarm |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | Object detection and tracking (coarse) | 10 m / 10 m | 1 s | 1 s | 5% / 2% |
+| 2 | Object detection and tracking (outdoor) | 2 m / 5 m | 1 s | 0.2 s | 0.1-5% / 5% |
+| 3 | Object detection and tracking (finer) | 1 m / 1 m | 0.1-5 s | 0.05-1 s | 2% / 2% |
+| 4 | Object detection and tracking (finest) | 0.5 m / 0.5 m | 0.1-5 s | 0.1 s | 1% / 3% |
+| 5 | Environment monitoring (rainfall, flooding) | 10 m / 0.2 m | 60 s | 60-600 s | 0.1-5% / 3% |
+| 6 | Human motion monitoring | N/A | 60 s | 60 s | 5% / 5% |
+| 7 | Hand gesture recognition | 0.2 m / 0.2 m | 5-50 ms | 0.1 s | 5% / 5% |
+
+The confidence level is 95%, except 99% for public safety in Category 4. See the specification for velocity, resolution, and notes.
+
+### 6.6 Simulating Fusion: The ISAC Channel Model
+
+TR 38.901 clause 7.9 models the channel between a sensing transmitter and receiver as **target channels** plus a **background channel**. For fusion research, it provides:
+
+- **Targets:** UAVs, vehicles, humans, automated guided vehicles (AGVs), and hazards on roads and railways.
+- **Sensing modes:** monostatic (same location) or bistatic (separate locations), using TRPs and/or UEs.
+- **Realism:** radar cross-section, polarization, spatial consistency, blockage, and moving scatterers.
+
+It models radio only, so multimodal studies must pair it with camera or LiDAR data (see Section 1).
+
+### 6.7 Security and Trust
+
+Fused results are only as reliable as their inputs. TR 33.777 warns that attackers may inject, replay, or modify radio signals to create false detections. It suggests that implementations may check results for consistency over time, realistic motion, and **correlation across sensing observations**, which multi-node fusion can support. No specific countermeasure is standardized.
+
+### 6.8 What Comes Next: 6G
+
+- **Multi-sensor fusion use case:** TR 22.870 clause 7.16 describes cameras, radar, and sensing base stations jointly guiding UAV takeoff and landing, with the 6G network computing the fused result.
+- **UEs as sensors:** TR 23.801-01 studies sensing by both RAN nodes and UEs.
+- **Two paths for non-3GPP data (draft):** combine it in the application layer, or collect it through the 6G Sensing Function. The study had reached no conclusion in the version checked.
+
+**Suggested reading order:** TS 22.137 (what is required) → TS 23.137 (architecture) → TR 38.765 (measurements and fusion split) → TR 38.901 clause 7.9 (simulation) → TR 22.870 clause 7.16 (6G multi-sensor fusion).
