@@ -10,7 +10,7 @@
 </p>
 
 A curated reference guide covering open-source datasets, multimodal fusion architectures (RF + Vision/LiDAR), 
-cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, and foundational standardization documents for 6G ISAC environments.
+cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specifications, L1 algorithms and KPIs, OTA testing, practical fusion design, and foundational standardization documents for 6G ISAC environments.
 
 ## Table of Contents
 
@@ -57,6 +57,12 @@ cooperative multi-node RF sensing, AI/ML methods for ISAC, 3GPP ISAC specificati
   - [8.13 Outdoor and Field Tests](#813-outdoor-and-field-tests)
   - [8.14 Common Mistakes](#814-common-mistakes)
   - [8.15 Quick Checklist](#815-quick-checklist)
+- [9. Practical Sensor Fusion Design](#9-practical-sensor-fusion-design)
+  - [9.1 Aligning the Sensors](#91-aligning-the-sensors)
+  - [9.2 Matching and Tracking Targets](#92-matching-and-tracking-targets)
+  - [9.3 Late Reports and Shared Errors](#93-late-reports-and-shared-errors)
+  - [9.4 Placing the Nodes](#94-placing-the-nodes)
+  - [9.5 Design Checklist](#95-design-checklist)
 
 ---
 
@@ -668,6 +674,8 @@ With the parameters above, 206 of the 256 sensing symbols remain. The results to
 | Loss of signal gain | About 1 dB | About 1 dB | About 1 dB | About 1 dB |
 
 If your simulation does not show these ghosts, check the symbol numbering first. **Keep the TDD pattern on for all later steps.** It matters most in step 3, because strong still objects create ghosts that look like moving targets. In step 5, also try *different* patterns per node and check whether fusion rejects the ghosts. For more tests, see [Section 8.10](#810-waveform-and-tddfdd-pattern-tests).
+
+**Before steps 5-7:** read [Section 9](#9-practical-sensor-fusion-design) on node placement, matching, alignment errors, and late reports. These choices often affect the result more than the fusion algorithm.
 
 **How to add the security attacks (step 8)**
 
@@ -1436,3 +1444,194 @@ The last three come from vehicles, not base stations. No published security test
 **Tip:** reuse the scenarios from [Section 7.6](#76-suggested-simulation-plan). If simulation and chamber results disagree, check calibration first, then hardware effects such as phase noise and self-interference.
 
 <sub>Get radio transmission and drone flight permissions before outdoor tests. Delay, Doppler, path loss, and repetition numbers are calculated for this guide.</sub>
+
+---
+
+## 9. Practical Sensor Fusion Design
+
+Sections 7 and 8 explain which algorithms to use and how to test them. This section covers four design questions that often decide whether fusion **works at all**:
+
+| Question | If Ignored | Section |
+| :--- | :--- | :--- |
+| Do all sensors agree on *where* and *when*? | Fusion makes the result worse | [9.1](#91-aligning-the-sensors) |
+| Which detections belong to the *same* target? | Wrong, merged, or false targets | [9.2](#92-matching-and-tracking-targets) |
+| Is some information *late* or counted *twice*? | The system is too confident | [9.3](#93-late-reports-and-shared-errors) |
+| Are the nodes in *good positions*? | Accuracy is limited, whatever the algorithm | [9.4](#94-placing-the-nodes) |
+
+**Solve them in this order.** Better matching cannot repair poor alignment, and a better algorithm cannot repair poor geometry.
+
+<sub>Numbers in this section are calculated or simulated for this guide with simple, ideal models. Use them to understand the effects, not to predict a real system. Links to papers are given where a source is used; the rest is engineering guidance.</sub>
+
+### 9.1 Aligning the Sensors
+
+Every sensor reports positions in its own coordinates and with its own clock. Before fusion, convert everything to **one map** and **one time**.
+
+#### Position and Direction
+
+| Sensor | What It Measures | What You Need to Convert It |
+| :--- | :--- | :--- |
+| **Base station** | Range, angle, speed | Position, height, and direction of the antenna |
+| **LiDAR** | 3D points | Position and direction of the unit |
+| **Camera** | Pixels, **no direct distance** | Position, direction, lens parameters, and a distance from another source |
+
+**Direction errors matter most at long range:**
+
+| Direction Error | At 50 m | At 100 m | At 300 m | At 500 m |
+| :--- | :--- | :--- | :--- | :--- |
+| 1° | 0.9 m | 1.7 m | 5.2 m | 8.7 m |
+| 0.2° | 0.2 m | 0.3 m | 1.0 m | 1.7 m |
+
+**How to align two sensors**
+
+1. **Start with a survey:** measure position and direction with accurate GNSS and an angle reference.
+2. **Collect shared targets:** let both sensors observe the same drone or vehicle, spread over the *whole* area.
+3. **Calculate the correction:** find the shift and rotation that best match both sets of positions (least squares).
+4. **Check with new data** that was not used in step 3.
+5. **Repeat regularly.** Wind, temperature, and maintenance can move a mast or camera.
+
+**How many shared points?** For points spread over 100 m × 100 m with 1 m error per axis, the remaining direction error was about 1.2° with 3 points, 0.5° with 10, and **0.2° with 50**. More points and a wider spread both help.
+
+[2211.01871](https://arxiv.org/abs/2211.01871) aligns radar and camera in position *and* time without special calibration targets. It relies on the sensors moving, so it suits vehicles and drones; fixed base stations need moving *targets* instead.
+
+#### Time
+
+1. Give every measurement a timestamp for **when it was measured**, not when it was sent or received.
+2. Use one common clock for all sensors.
+3. Move all measurements to the same moment before fusion: `new position = old position + speed × time difference`.
+
+*Example:* a drone at 50 m/s moves 5 m in 100 ms. After this correction, an unexpected acceleration of 5 m/s² leaves only about 2.5 cm of error.
+
+**Warning sign:** if the difference between two sensors *always points the same way*, the cause is probably alignment, not noise. Fix it before tuning the fusion algorithm.
+
+### 9.2 Matching and Tracking Targets
+
+Matching (also called **data association**) decides which detections come from the same target. It is easy with one target and difficult with several close ones.
+
+#### Step 1: Remove Impossible Matches (Gating)
+
+Compare only detections that are close enough, given their errors. For a 2D position, a common limit is a normalized squared distance of **9.21**, which keeps 99% of correct matches. For 3D, use 11.34. If the gate is too small, real matches are lost; if it is too large, wrong matches enter.
+
+Speed also helps: two nearby drones flying in opposite directions are easy to separate. Compare full velocities or predicted values, because each node sees only the speed along its *own* viewing direction.
+
+#### Step 2: Choose a Matching Method
+
+| Method | How It Works | Use When | Weakness |
+| :--- | :--- | :--- | :--- |
+| **Nearest neighbor** | Each detection takes the closest one | Few, well-separated targets | Can use one detection twice |
+| **Global matching** (Hungarian) | Finds the best overall set of pairs | **Default starting point** | One fixed decision, even when unsure |
+| **JPDA** | Weights several possible matches | Clutter and close targets | Close tracks can merge |
+| **MHT** | Keeps several explanations and decides later | Difficult cases with enough computing power | Complex; close tracks can push apart |
+| **PMBM / belief propagation** | Models matches and target existence together | Many targets, unknown number | Harder to implement |
+
+[2308.06326](https://arxiv.org/abs/2308.06326) explains the merging and pushing effects of JPDA and MHT.
+
+**How much does the method matter?** Two targets, two sensors, 3 m error per axis:
+
+| Distance Between Targets | Wrong Matches: Nearest Neighbor | Wrong Matches: Global |
+| :--- | :--- | :--- |
+| 5 m | 59% | 25% |
+| 10 m | 22% | 3% |
+| 15 m | 5% | 0.1% |
+| 20 m | 0.8% | Close to 0% |
+
+Global matching is clearly better, but when targets are closer than about three times the sensor error (10 m here), **no method that uses position alone is fully reliable**. Add speed, tracking history, or camera appearance.
+
+#### Step 3: Manage the Tracks
+
+| Decision | Common Starting Rule | Trade-Off |
+| :--- | :--- | :--- |
+| **Start a track** | Confirm after 3 detections in 5 updates | Stricter = fewer false tracks, but slower |
+| **Continue without detection** | Predict, and increase the uncertainty | Too long = track follows the wrong object |
+| **Delete a track** | After several missed updates | Too early = the target gets a new identity |
+| **Hand over to another node** | Send position, speed, uncertainty, identity, and time | Too late = track is lost at the border |
+
+[2411.01871](https://arxiv.org/abs/2411.01871) studies how base stations hand over tracked targets to neighbors (simulated).
+
+#### Ghosts From Wrong Matching
+
+If nodes measure only **range**, wrong combinations can create targets that do not exist. [2108.09177](https://arxiv.org/abs/2108.09177) describes this effect for base stations and solves matching and position together. Angle, speed, or an extra node also helps to remove ghosts. [2611.06236](https://arxiv.org/abs/2611.06236) uses several receivers to remove a different type, caused by gaps in the sensing signal (see [Section 8.10](#810-waveform-and-tddfdd-pattern-tests)).
+
+### 9.3 Late Reports and Shared Errors
+
+#### Late Reports
+
+Sensors and networks have different delays, so reports can arrive late or in the wrong order.
+
+| Option | How It Works | Best For | Cost |
+| :--- | :--- | :--- | :--- |
+| **Wait (buffer)** | Hold data briefly, then process it in the right order | Small, predictable delays | Adds delay to every result |
+| **Go back and recalculate** | Return to the earlier state, add the late report, and move forward again | Accuracy matters most | Memory and computing |
+| **Discard** | Ignore reports older than a limit | Very late or unimportant data | Loses information |
+
+**Suggested start:** buffer for a time that covers most reports, for example 95% of them, and discard the rest. Record how many are discarded. Never process a late report as if it were new.
+
+#### Counting the Same Information Twice
+
+Standard fusion assumes that sensor errors are **independent**. They are often not, for example when:
+
+- Two nodes use the same wrong map, clock, or weather model.
+- Node A sends its track to B, and B later sends back a result that already contains A's data.
+- Two trackers assume the same target motion.
+
+The result looks *more certain than it is*. Two sensors with 3 m error per axis, fused by simple averaging:
+
+| Relation Between Errors | Real Error (RMS) | Error the System Claims | True Position Inside the Claimed 95% Region |
+| :--- | :--- | :--- | :--- |
+| Independent | 3.0 m | 3.0 m | 95% (correct) |
+| Half shared (correlation 0.5) | 3.6 m | 3.0 m | 87% |
+| Mostly shared (correlation 0.9) | 4.1 m | 3.0 m | **79%** |
+
+The position itself is not much worse. The danger is the **false confidence**, because later steps such as gating and tracking depend on it.
+
+**What to do**
+
+1. **Prefer original measurements** over already fused tracks. Level C points are safer to combine than tracks.
+2. **Record the origin** of each report, so the same data is never used twice.
+3. **Do not send fused results back** as if they were new measurements.
+4. **Use covariance intersection** when the relation is unknown. It does not claim extra certainty: in the example above, the true position was inside its 95% region 96-99.8% of the time. The cost is that it is too careful when errors really are independent.
+5. **Remember its limit:** covariance intersection does *not* correct a constant error shared by all sensors. Only an independent reference can reveal that.
+
+[2203.16964](https://arxiv.org/abs/2203.16964) tests fusion that considers shared errors, using vehicles and a roadside unit. [2607.07114](https://arxiv.org/abs/2607.07114) shows that position errors and lost messages can create ghost vehicles, so more data does not always improve the result.
+
+### 9.4 Placing the Nodes
+
+A base station usually measures **distance much better than sideways position**. At 500 m, range may be accurate to 1 m, while a 1° angle error means 8.7 m sideways. A second node looking **from a different side** corrects this, because its accurate direction covers the weak direction of the first.
+
+**Example:** two nodes, each 500 m from the target, with 1 m range error and 1° angle error:
+
+| Angle Between the Two Views (Seen From the Target) | Fused Position Error (RMS) |
+| :--- | :--- |
+| One node only | 8.8 m |
+| 0° (same side) | 6.2 m |
+| 10° | 5.0 m |
+| 30° | 2.6 m |
+| 60° | 1.6 m |
+| **90°** | **1.4 m** |
+| 180° (opposite sides) | 6.2 m |
+
+The second node gives a small gain on the same side, but a **six times** lower error at 90°. Opposite sides are as weak as the same side, although they can help when a building blocks one view.
+
+**Placement rules**
+
+1. **Aim for 60-120° between views** in the most important areas.
+2. **Plan for a lost node.** Three well-spread nodes keep a good angle if one fails, and allow a majority check (see [Section 8.12](#812-sensor-fusion-security-tests)).
+3. **Vary the height** if vertical position matters. Nodes at the same height give weak vertical information about distant targets at a similar height.
+4. **Check line of sight** for every important area, not only the distance.
+5. **Give each sensor its role:** radio for long range and night, cameras for identification, LiDAR for precise short-range shape.
+6. **Report results as a map,** not one average number. An average hides weak areas.
+
+Communication networks are placed for *coverage*, usually with one strong node per area. Sensing fusion needs *several* views of the same area, so a good communication layout may be a poor sensing layout. [2506.18009](https://arxiv.org/abs/2506.18009) studies this trade-off. It also finds that cooperating base stations extend coverage, but accuracy gains become small as the sensing area covers more dimensions.
+
+### 9.5 Design Checklist
+
+- [ ] All sensors use one map and one clock, checked with a shared target
+- [ ] Remaining direction error is small enough at the *longest* distance
+- [ ] Every measurement carries its measurement time, uncertainty, and origin
+- [ ] Global matching used as the baseline, and tested with close targets
+- [ ] Rules for starting, deleting, and handing over tracks are defined
+- [ ] Limit for late reports is set, and discarded reports are counted
+- [ ] No information is counted twice; claimed uncertainty is compared with real error
+- [ ] Important areas are seen from two directions, ideally 60-120° apart
+- [ ] Performance is checked with one node missing
+
+**Using this in your simulation:** in [Section 7.6](#76-suggested-simulation-plan), add node placement (9.4) and matching (9.2) at step 5, alignment errors and late reports (9.1 and 9.3) at step 6, and track rules (9.2) at step 7.
